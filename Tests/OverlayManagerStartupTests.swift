@@ -1,49 +1,69 @@
 import XCTest
-@testable import masko_code
+@testable import masko
 
 final class OverlayManagerStartupTests: XCTestCase {
     @MainActor
-    func testStartupMascotPrefersClippyWhenAvailable() {
+    func testStartupMascotPrefersKoWhenAvailable() {
         let other = SavedMascot(
             id: UUID(),
             name: "Other",
             config: makeConfig(name: "Other"),
             addedAt: Date(),
-            templateSlug: "other"
+            templateSlug: "other",
+            listingId: "listing-other"
         )
-        let clippy = SavedMascot(
+        let ko = SavedMascot(
             id: UUID(),
-            name: "Clippy",
-            config: makeConfig(name: "Clippy"),
+            name: "Ko",
+            config: makeConfig(name: "Ko"),
             addedAt: Date(),
-            templateSlug: "clippy"
+            templateSlug: "ko",
+            listingId: KoMascotIdentity.productionListingId
         )
 
-        let chosen = OverlayManager.startupMascotConfig(from: [other, clippy])
+        let chosen = OverlayManager.startupMascotConfig(from: [other, ko])
 
-        XCTAssertEqual(chosen?.name, "Clippy")
+        XCTAssertEqual(chosen?.name, "Ko")
     }
 
     @MainActor
-    func testStartupMascotFallsBackToFirstWhenNoClippy() {
+    func testStartupMascotFallsBackToFirstMarketplaceMascotWhenNoKo() {
         let first = SavedMascot(
             id: UUID(),
             name: "First",
             config: makeConfig(name: "First"),
             addedAt: Date(),
-            templateSlug: "first"
+            templateSlug: "first",
+            listingId: "listing-first"
         )
         let second = SavedMascot(
             id: UUID(),
             name: "Second",
             config: makeConfig(name: "Second"),
             addedAt: Date(),
-            templateSlug: "second"
+            templateSlug: "second",
+            listingId: "listing-second"
         )
 
         let chosen = OverlayManager.startupMascotConfig(from: [first, second])
 
         XCTAssertEqual(chosen?.name, "First")
+    }
+
+    @MainActor
+    func testStartupMascotIgnoresLegacyLocalMascots() {
+        let legacyLocal = SavedMascot(
+            id: UUID(),
+            name: "Legacy Local",
+            config: makeConfig(name: "Legacy Local"),
+            addedAt: Date(),
+            templateSlug: "legacy-local",
+            listingId: nil
+        )
+
+        let chosen = OverlayManager.startupMascotConfig(from: [legacyLocal])
+
+        XCTAssertNil(chosen)
     }
 
     private func makeConfig(name: String) -> MaskoAnimationConfig {
@@ -63,12 +83,16 @@ final class OverlayManagerStartupTests: XCTestCase {
                     isLoop: true,
                     duration: 1.0,
                     conditions: nil,
+                    conditionGroups: nil,
                     videos: MaskoAnimationVideos(webm: nil, hevc: nil),
                     priority: nil,
-                    speed: nil
+                    speed: nil,
+                    sound: nil,
+                    movement: nil
                 ),
             ],
-            inputs: nil
+            inputs: nil,
+            physics: nil
         )
     }
 }

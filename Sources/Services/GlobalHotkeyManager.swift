@@ -2,49 +2,161 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-// MARK: - Unified overlay card priority
-
-/// The active overlay card — determines which card owns keyboard shortcuts.
-/// Priority: sessionSwitcher > permission > toast > none.
-enum ActiveCard: Int32 {
-    case none = 0
-    case toast = 1
-    case permission = 2
-    case expandedPermission = 3
-    case sessionSwitcher = 4
+/// Semantic keyboard commands emitted by the host event tap. Surface owners
+/// decide what a command means; the event tap never calls card-specific UI
+/// behavior directly.
+enum MaskoSurfaceCommand: Equatable, Sendable {
+    case next
+    case previous
+    case confirm
+    case exit
+    case select(Int)
+    case focus
+    case expand
+    case collapse
 }
 
 // MARK: - Thread-safe state shared between main actor and CGEvent callback
 
-/// Holds values read/written from the CGEvent callback thread.
-/// All access is via atomic-safe types (Bool, Int64, UInt64).
+/// Holds the callback snapshot used by the CGEvent tap. Values that AppKit
+/// updates independently of the tap use an explicit synchronization boundary.
 final class HotkeySharedState: @unchecked Sendable {
-    /// The highest-priority visible overlay card — controls which card owns shortcuts.
-    var activeCard: ActiveCard = .none
+    /// Shortcut mechanics declared by the visible surface command route.
+    var surfaceCommandPolicyRaw: UInt32 = 0
+
+    /// A modal route must be checked before an older key window's local route.
+    /// This is the event tap's only ownership fact; target selection stays in
+    /// the surface command router.
+    var surfaceCommandIsModal = false
+
+    /// mach_absolute_time when an ASYNC card (toast/request) last appeared.
+    /// Card shortcuts stay disarmed for a short window after this so a
+    /// keystroke committed to another app can't land on a card that popped
+    /// up mid-press (the browser security-dialog enable-delay pattern).
+    var cardAppearedAtMachTime: UInt64 = 0
 
     /// Number of active sessions.
     var activeSessionCount: Int32 = 0
 
-    /// Whether the Cmd key is currently held.
-    var cmdHeld = false
+    /// Window number of the key panel that owns a local command route. A key
+    /// mascot or decorative panel is deliberately absent from this handoff.
+    private let localCommandWindowLock = NSLock()
+    private var localCommandWindowNumber: Int?
+    private var localCommandSurfaceID: String?
+    private var activeCommandSurfaceID: String?
 
-    // Double-tap Cmd detection state
-    /// Mach absolute time of last Cmd release (for double-tap detection).
-    var lastCmdReleaseTime: UInt64 = 0
-    /// True if Cmd was pressed and released without any other key (solitary press).
-    var cmdWasSolitary = false
+    func setLocalCommandWindow(_ windowNumber: Int?, surfaceID: String? = nil) {
+        localCommandWindowLock.lock()
+        localCommandWindowNumber = windowNumber
+        localCommandSurfaceID = windowNumber == nil ? nil : surfaceID
+        localCommandWindowLock.unlock()
+    }
 
-    /// The configured shortcut key code (default: 46 = M).
+    func clearLocalCommandWindow(_ windowNumber: Int) {
+        localCommandWindowLock.lock()
+        if localCommandWindowNumber == windowNumber {
+            localCommandWindowNumber = nil
+            localCommandSurfaceID = nil
+        }
+        localCommandWindowLock.unlock()
+    }
+
+    func hasLocalCommandWindow() -> Bool {
+        localCommandWindowLock.lock()
+        defer { localCommandWindowLock.unlock() }
+        return localCommandWindowNumber != nil
+    }
+
+    func setActiveCommandSurface(_ surfaceID: String?) {
+        localCommandWindowLock.lock()
+        activeCommandSurfaceID = surfaceID
+        localCommandWindowLock.unlock()
+    }
+
+    func localRouteOwnsActiveCommand() -> Bool {
+        localCommandWindowLock.lock()
+        defer { localCommandWindowLock.unlock() }
+        guard localCommandWindowNumber != nil,
+              let localCommandSurfaceID,
+              let activeCommandSurfaceID else { return false }
+        return localCommandSurfaceID == activeCommandSurfaceID
+    }
+
+    /// Whether the configured double-tap modifier is currently held.
+    var doubleTapModHeld = false
+
+    // Double-tap detection state
+    /// Mach absolute time of last modifier release (for double-tap detection).
+    var lastDoubleTapModReleaseTime: UInt64 = 0
+    /// True if the modifier was pressed and released without any other key or
+    /// other modifier being pressed (i.e., a clean solitary tap).
+    var doubleTapModSolitary = false
+
+    /// Which modifier to treat as the double-tap / badge-reveal trigger.
+    /// Defaults to Cmd; Apply to All updates this when the user picks a
+    /// single-modifier combo.
+    var doubleTapModifierRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    /// The configured focus-toggle key code (default: 46 = M).
     var keyCode: Int64 = 46
 
-    /// The configured shortcut modifier flags raw value.
+    /// The configured focus-toggle modifier flags raw value.
     var modifiersRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    /// Hide/show-mascot shortcut (default ⌃⌥H — keyCode 4 = H).
+    var hideKeyCode: Int64 = 4
+    var hideModifiersRaw: UInt64 = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+
+    // MARK: - Card shortcuts (each independently rebindable)
+
+    /// Master switch for card shortcut interception. When false, all card
+    /// shortcut keystrokes pass through to the focused app.
+    var cardShortcutsEnabled: Bool = true
+
+    /// Modifier flags applied to ⌘1-9 digit shortcuts. The digits themselves
+    /// are fixed because "button 1" is semantically tied to "the 1 key".
+    var digitModifierRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    /// Confirm action — default ⌘Return (keyCode 36).
+    var confirmKeyCode: Int64 = 36
+    var confirmModifiersRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    /// Dismiss action — default ⌘Escape (keyCode 53).
+    var dismissKeyCode: Int64 = 53
+    var dismissModifiersRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    /// Expand permission card — default ⌘P (keyCode 35).
+    /// Card-context "jump to running agent" (default ⌃M — keyCode 46).
+    var cardFocusKeyCode: Int64 = 46
+    var cardFocusModifiersRaw: UInt64 = CGEventFlags.maskControl.rawValue
+
+    var expandKeyCode: Int64 = 35
+    var expandModifiersRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    /// Collapse permission card — default ⌘L (keyCode 37).
+    var collapseKeyCode: Int64 = 37
+    var collapseModifiersRaw: UInt64 = CGEventFlags.maskCommand.rawValue
+
+    var surfaceShortcutConfiguration: MaskoSurfaceShortcutConfiguration {
+        MaskoSurfaceShortcutConfiguration(
+            cardShortcutsEnabled: cardShortcutsEnabled,
+            shiftModifier: CGEventFlags.maskShift.rawValue,
+            digitModifiers: digitModifierRaw,
+            focusKeyCode: cardFocusKeyCode,
+            focusModifiers: cardFocusModifiersRaw,
+            confirmKeyCode: confirmKeyCode,
+            confirmModifiers: confirmModifiersRaw,
+            dismissKeyCode: dismissKeyCode,
+            dismissModifiers: dismissModifiersRaw,
+            expandKeyCode: expandKeyCode,
+            expandModifiers: expandModifiersRaw,
+            collapseKeyCode: collapseKeyCode,
+            collapseModifiers: collapseModifiersRaw
+        )
+    }
 
     /// Reference to the event tap for re-enabling on timeout.
     var eventTap: CFMachPort?
-
-    /// When true, the CGEvent callback passes all events through (for shortcut recording).
-    var isRecording = false
 }
 
 // MARK: - Global Hotkey Manager
@@ -55,8 +167,53 @@ final class HotkeySharedState: @unchecked Sendable {
 final class GlobalHotkeyManager {
     // MARK: - Observable state
 
-    /// True while the Cmd modifier is physically held down — drives badge visibility.
+    /// True while the card modifier (⌃⌥ by default) is physically held - drives
+    /// badge visibility on permission cards.
     var isCmdHeld = false
+
+    /// True while the card-focus (jump-to-agent) modifier is physically held -
+    /// drives the jump badge on the session-complete toast. Tracked separately
+    /// from `isCmdHeld` because the two shortcuts are independently rebindable.
+    var isCardFocusModHeld = false
+
+    /// Default modifier for card/control shortcuts: ⌃⌥ (Control-Option).
+    /// Comfortable to hold, never types special characters, and almost nothing
+    /// else binds it - so Masko's global keys stop colliding with the focused
+    /// app's ⌘ shortcuts. Users can re-record any combo.
+    /// Card actions (accept/deny/buttons/expand/collapse) default to ⌃ alone.
+    /// These only fire while a surface declares a matching command, so a single
+    /// modifier can't interfere with normal typing, and ⌃ - unlike ⌥ - never
+    /// types special characters and doesn't clash with the ⌥⌥ menu gesture.
+    static let defaultCardModifiers: CGEventFlags = [.maskControl]
+    /// Global focus toggle keeps a two-key chord: it fires from ANY app (not
+    /// gated on a card), and ⌃ alone would collide with terminal Control-M
+    /// (Return). Kept explicit so it doesn't inherit the lighter card default.
+    static let defaultFocusToggleModifiers: CGEventFlags = [.maskControl, .maskAlternate]
+    /// Default double-tap (session switcher) modifier: ⌥ - a single member of
+    /// ⌃⌥, so the gesture reads as "tap Option twice".
+    static let defaultDoubleTapModifier: CGEventFlags = .maskAlternate
+
+    // MARK: - Live display labels
+    // These mirror the stored shortcut bindings. They are computed once in
+    // start(), because nothing rebinds a shortcut at runtime any more.
+
+    /// Current focus-toggle label, e.g. "⌘M".
+    var focusToggleLabel: String = "⌘M"
+    /// Card-context "jump to running agent" label, e.g. "⌃M".
+    var cardFocusLabel: String = "⌃M"
+    /// Label shown on a single card-button shortcut, e.g. "⌘↩" / "⌃↩".
+    var confirmLabel: String = "⌘↩"
+    /// Label for the dismiss shortcut, e.g. "⌘⎋".
+    var dismissLabel: String = "⌘⎋"
+    /// Label for the expand-permission shortcut, e.g. "⌘P".
+    var expandLabel: String = "⌘P"
+    /// Label for the collapse-permission shortcut, e.g. "⌘L".
+    var collapseLabel: String = "⌘L"
+    /// Modifier-only prefix used for digit shortcuts, e.g. "⌘" or "⌃⌥".
+    /// Combine with a digit to build the full badge ("⌘1", "⌃⌥5"…).
+    var digitModifierPrefix: String = "⌘"
+    /// Modifier used for the double-tap session switcher, e.g. "⌘" or "⌃".
+    var doubleTapModifierLabel: String = "⌘"
 
     /// Currently selected button index within the topmost card (0-based via ⌘1-9). nil = none.
     var selectedButtonIndex: Int?
@@ -67,44 +224,133 @@ final class GlobalHotkeyManager {
     /// True when the CGEvent tap is active (Accessibility permission granted).
     private(set) var isActive = false
 
-    // MARK: - Unified callbacks (routed by activeCard priority)
+    /// Last known macOS Accessibility grant. The menu bar shows "Allow
+    /// keyboard shortcuts" while this is false, the only control that asks
+    /// for the grant now that there is no window. Updated on start, by the
+    /// poll and by `refreshAccessibilityGrant()`; reading it costs nothing.
+    private(set) var accessibilityGranted = AXIsProcessTrusted()
+
+    // MARK: - Unified surface command callbacks
 
     /// Called when the focus-toggle shortcut is pressed (⌘M).
     var onToggleFocus: (() -> Void)?
 
-    /// Called when ⌘Enter confirms the topmost card (switcher confirm / permission allow / toast dismiss).
-    var onConfirm: (() -> Void)?
-
-    /// Called when ⌘Esc or Esc dismisses the topmost card (switcher cancel / permission deny / toast dismiss).
-    var onDismiss: (() -> Void)?
-
-    /// Called when ⌘N selects the Nth item within the topmost card (0-indexed).
-    var onSelect: ((Int) -> Void)?
-
-    /// Called when ⌘L collapses (later) the topmost non-collapsed permission.
-    var onCollapsePermission: (() -> Void)?
-
-    /// Called when ⌘P expands the topmost permission to fullscreen.
-    var onExpandPermission: (() -> Void)?
+    /// Called when the hide/show-mascot shortcut is pressed (⌃⌥H).
+    var onToggleHideMascot: (() -> Void)?
 
     /// Called when double-tap Cmd opens the session switcher.
     var onSessionSwitcherOpen: (() -> Void)?
 
-    /// Called when arrow key cycles to next/previous session (while switcher active).
-    var onSessionSwitcherNext: (() -> Void)?
-    var onSessionSwitcherPrev: (() -> Void)?
+    /// Called when double-tap modifier (⌥⌥) opens the radial app menu.
+    var onAppMenuOpen: (() -> Void)?
+
+    /// One semantic route for keyboard commands owned by any rendered surface:
+    /// app panels, agent cards, switchers, menus, and spaces.
+    var onSurfaceCommand: ((MaskoSurfaceCommand) -> Void)?
+    var onFocusedSurfaceCommand: ((_ command: MaskoSurfaceCommand, _ surfaceID: String) -> Bool)?
 
     // MARK: - Private
 
     let shared = HotkeySharedState()
     private var runLoopSource: CFRunLoopSource?
-    private var previousApp: NSRunningApplication?
+    /// Retry counter for CGEvent.tapCreate when AXIsProcessTrusted but tap fails (TCC race).
+    private var tapRetryCount = 0
+    private let tapMaxRetries = 3
+    /// Polls AXIsProcessTrusted() every 1s while waiting for the user to grant permission.
+    private var accessibilityPollTimer: Timer?
+    /// Verifies the tap is still alive every 5s after successful installation.
+    private var tapHealthTimer: Timer?
+    private var windowFocusObservers: [NSObjectProtocol] = []
 
-    // MARK: - Active card (bridged to shared state)
-    // Stored property so @Observable tracks changes for SwiftUI reactivity.
+    init() {
+        let center = NotificationCenter.default
+        windowFocusObservers = [
+            center.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let panel = notification.object as? OverlayPanel else {
+                    self?.shared.setLocalCommandWindow(nil)
+                    return
+                }
+                self?.shared.setLocalCommandWindow(
+                    panel.onKeyDown == nil ? nil : panel.windowNumber,
+                    surfaceID: panel.resolvedCommandSurfaceID
+                )
+            },
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let panel = notification.object as? OverlayPanel else { return }
+                self?.shared.clearLocalCommandWindow(panel.windowNumber)
+            }
+        ]
+        syncSharedShortcuts()
+    }
 
-    var activeCard: ActiveCard = .none {
-        didSet { shared.activeCard = activeCard }
+    deinit {
+        for observer in windowFocusObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    // MARK: - Active surface command route
+
+    private(set) var activeSurfaceCommandID: String?
+    func setSurfaceCommandRoute(_ route: MaskoSurfaceCommandRoute?) {
+        let previousID = activeSurfaceCommandID
+        activeSurfaceCommandID = route?.surfaceID
+        shared.setActiveCommandSurface(route?.surfaceID)
+        if let panel = NSApp?.keyWindow as? OverlayPanel, panel.onKeyDown != nil {
+            shared.setLocalCommandWindow(
+                panel.windowNumber,
+                surfaceID: panel.resolvedCommandSurfaceID
+            )
+        }
+        let policy = route?.shortcutPolicy ?? []
+        shared.surfaceCommandPolicyRaw = policy.rawValue
+        shared.surfaceCommandIsModal = route?.shortcutScope == .modal
+        if previousID != activeSurfaceCommandID, policy.contains(.activationDelay) {
+            shared.cardAppearedAtMachTime = mach_absolute_time()
+        } else if !policy.contains(.activationDelay) {
+            shared.cardAppearedAtMachTime = 0
+        }
+    }
+
+    /// Resolve host shortcuts inside a focused Masko panel. Text controls and
+    /// IME composition always keep the event; only the remaining key strokes
+    /// become semantic surface commands.
+    @discardableResult
+    @MainActor
+    func handleLocalKeyDown(
+        _ event: NSEvent,
+        firstResponder: NSResponder?,
+        surface: MaskoSurfaceDefinition? = nil
+    ) -> Bool {
+        guard event.type == .keyDown,
+              !event.isARepeat,
+              !MaskoSurfaceShortcutResolver.shouldDeferToTextInput(
+                  event: event,
+                  firstResponder: firstResponder
+              ) else { return false }
+
+        let activeModifiers = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .intersection([.command, .shift, .control, .option])
+        guard let command = MaskoSurfaceShortcutMapper.command(
+            keyCode: Int64(event.keyCode),
+            modifiers: UInt64(activeModifiers.rawValue),
+            policy: surface?.shortcuts ?? MaskoSurfaceShortcutPolicy(rawValue: shared.surfaceCommandPolicyRaw),
+            configuration: shared.surfaceShortcutConfiguration
+        ) else { return false }
+        if let surface {
+            return onFocusedSurfaceCommand?(command, surface.id) ?? false
+        }
+        onSurfaceCommand?(command)
+        return true
     }
 
     var activeSessionCount: Int {
@@ -112,62 +358,137 @@ final class GlobalHotkeyManager {
         set { shared.activeSessionCount = Int32(newValue) }
     }
 
-    /// Whether the session switcher overlay is currently showing.
-    var isSessionSwitcherActive: Bool {
-        activeCard == .sessionSwitcher
-    }
-
-    /// Whether the expanded permission panel is currently showing.
-    var isExpandedPermissionActive: Bool {
-        activeCard == .expandedPermission
-    }
-
-    // MARK: - Configurable shortcut (stored in UserDefaults)
+    // MARK: - Stored shortcut bindings (read-only)
+    // The settings window that recorded custom shortcuts is gone. Bindings a
+    // user recorded there are still stored, so they are still honoured; the
+    // rest fall back to the defaults below.
 
     /// Cached key code for "M" on current keyboard layout.
     /// Computed once at init to avoid calling TIS APIs from background threads
     /// (TISCopyCurrentKeyboardInputSource requires main thread).
-    private static let detectedKeyCodeForM: Int64 = detectKeyCodeForM()
+    static let detectedKeyCodeForM: Int64 = detectKeyCodeForM()
 
-    /// The key code for the focus-toggle shortcut.
-    /// Default: auto-detect M key position (46 on QWERTY, 41 on AZERTY).
-    var hotkeyKeyCode: Int64 {
-        get {
-            let saved = UserDefaults.standard.integer(forKey: "hotkey_keyCode")
-            return saved > 0 ? Int64(saved) : Self.detectedKeyCodeForM
-        }
-        set {
-            UserDefaults.standard.set(Int(newValue), forKey: "hotkey_keyCode")
-            shared.keyCode = newValue
-        }
-    }
-
-    /// The required modifier flags for the focus-toggle shortcut.
-    /// Default: Cmd (⌘M).
+    /// Focus-toggle shortcut. Default: auto-detected M key (46 on QWERTY,
+    /// 41 on AZERTY) with ⌃⌥.
+    var hotkeyKeyCode: Int64 { keyCodeDefault("hotkey_keyCode", default: Self.detectedKeyCodeForM) }
     var hotkeyModifiers: CGEventFlags {
-        get {
-            let raw = UserDefaults.standard.integer(forKey: "hotkey_modifiers")
-            if raw > 0 {
-                return CGEventFlags(rawValue: UInt64(raw))
-            }
-            return .maskCommand
-        }
-        set {
-            UserDefaults.standard.set(Int(newValue.rawValue), forKey: "hotkey_modifiers")
-            shared.modifiersRaw = newValue.rawValue
-        }
+        modifiersDefault("hotkey_modifiers", default: Self.defaultFocusToggleModifiers)
     }
 
-    /// Human-readable label for the current shortcut (e.g. "⌘⇧M").
-    var shortcutLabel: String {
+    /// Hide/show-mascot shortcut. Default: ⌃⌥H (keyCode 4).
+    var hideMascotKeyCode: Int64 { keyCodeDefault("hide_mascot_keyCode", default: 4) }
+    var hideMascotModifiers: CGEventFlags {
+        modifiersDefault("hide_mascot_modifiers", default: Self.defaultFocusToggleModifiers)
+    }
+
+    /// Master switch for card shortcuts. When off, card keystrokes pass
+    /// through to the focused app.
+    var cardShortcutsEnabled: Bool { boolDefault("card_shortcuts_enabled", default: true) }
+
+    /// Modifier flags applied to the 1-9 digit shortcuts. The digit itself is
+    /// semantic (button N) and never changes.
+    var digitModifiers: CGEventFlags { modifiersDefault("digit_modifiers", default: Self.defaultCardModifiers) }
+
+    /// Confirm card shortcut. Default: ⌃Return.
+    var confirmKeyCode: Int64 { keyCodeDefault("confirm_keyCode", default: 36) }
+    var confirmModifiers: CGEventFlags { modifiersDefault("confirm_modifiers", default: Self.defaultCardModifiers) }
+
+    /// Card-context "jump to running agent" shortcut. Default: ⌃M.
+    var cardFocusKeyCode: Int64 { keyCodeDefault("card_focus_keyCode", default: Self.detectedKeyCodeForM) }
+    var cardFocusModifiers: CGEventFlags {
+        modifiersDefault("card_focus_modifiers", default: Self.defaultCardModifiers)
+    }
+
+    /// Dismiss card shortcut. Default: ⌃Escape.
+    var dismissKeyCode: Int64 { keyCodeDefault("dismiss_keyCode", default: 53) }
+    var dismissModifiers: CGEventFlags { modifiersDefault("dismiss_modifiers", default: Self.defaultCardModifiers) }
+
+    /// Expand permission card shortcut. Default: ⌃P.
+    var expandKeyCode: Int64 { keyCodeDefault("expand_keyCode", default: 35) }
+    var expandModifiers: CGEventFlags { modifiersDefault("expand_modifiers", default: Self.defaultCardModifiers) }
+
+    /// Collapse permission card shortcut. Default: ⌃L.
+    var collapseKeyCode: Int64 { keyCodeDefault("collapse_keyCode", default: 37) }
+    var collapseModifiers: CGEventFlags {
+        modifiersDefault("collapse_modifiers", default: Self.defaultCardModifiers)
+    }
+
+    /// Modifier used for the double-tap app menu and hold-to-show-badges.
+    var doubleTapModifiers: CGEventFlags {
+        modifiersDefault("double_tap_modifiers", default: Self.defaultDoubleTapModifier)
+    }
+
+    /// Copies the stored bindings into the event tap's snapshot. Runs from
+    /// init, so local panel key handling and the tap agree before start().
+    private func syncSharedShortcuts() {
+        shared.keyCode = hotkeyKeyCode
+        shared.modifiersRaw = hotkeyModifiers.rawValue
+        shared.hideKeyCode = hideMascotKeyCode
+        shared.hideModifiersRaw = hideMascotModifiers.rawValue
+        shared.cardShortcutsEnabled = cardShortcutsEnabled
+        shared.digitModifierRaw = digitModifiers.rawValue
+        shared.confirmKeyCode = confirmKeyCode
+        shared.confirmModifiersRaw = confirmModifiers.rawValue
+        shared.dismissKeyCode = dismissKeyCode
+        shared.dismissModifiersRaw = dismissModifiers.rawValue
+        shared.expandKeyCode = expandKeyCode
+        shared.expandModifiersRaw = expandModifiers.rawValue
+        shared.collapseKeyCode = collapseKeyCode
+        shared.collapseModifiersRaw = collapseModifiers.rawValue
+        shared.cardFocusKeyCode = cardFocusKeyCode
+        shared.cardFocusModifiersRaw = cardFocusModifiers.rawValue
+        shared.doubleTapModifierRaw = doubleTapModifiers.rawValue
+    }
+
+    // MARK: - UserDefaults helpers
+
+    private func boolDefault(_ key: String, default defaultValue: Bool) -> Bool {
+        // UserDefaults.bool returns false for unset keys — check presence so
+        // new installs get the intended default.
+        if UserDefaults.app.object(forKey: key) == nil { return defaultValue }
+        return UserDefaults.app.bool(forKey: key)
+    }
+
+    private func keyCodeDefault(_ key: String, default defaultValue: Int64) -> Int64 {
+        // Presence check only: keyCode 0 is the letter A, a valid recording.
+        if UserDefaults.app.object(forKey: key) == nil { return defaultValue }
+        return Int64(UserDefaults.app.integer(forKey: key))
+    }
+
+    private func modifiersDefault(_ key: String, default defaultValue: CGEventFlags) -> CGEventFlags {
+        if UserDefaults.app.object(forKey: key) == nil { return defaultValue }
+        let raw = UserDefaults.app.integer(forKey: key)
+        return raw > 0 ? CGEventFlags(rawValue: UInt64(raw)) : defaultValue
+    }
+
+    // MARK: - Labels
+
+    /// Build a display label like "⌘⇧M" from a keycode + modifier combo.
+    static func labelFor(keyCode: Int64, modifiers: CGEventFlags) -> String {
+        modifierLabel(modifiers) + keyCodeToString(keyCode)
+    }
+
+    /// Build a modifier-only prefix label like "⌘⇧" or "⌃⌥". Empty string
+    /// if no modifiers are set.
+    static func modifierLabel(_ modifiers: CGEventFlags) -> String {
         var parts: [String] = []
-        let mods = hotkeyModifiers
-        if mods.contains(.maskControl) { parts.append("⌃") }
-        if mods.contains(.maskAlternate) { parts.append("⌥") }
-        if mods.contains(.maskShift) { parts.append("⇧") }
-        if mods.contains(.maskCommand) { parts.append("⌘") }
-        parts.append(keyCodeToString(hotkeyKeyCode))
+        if modifiers.contains(.maskControl) { parts.append("⌃") }
+        if modifiers.contains(.maskAlternate) { parts.append("⌥") }
+        if modifiers.contains(.maskShift) { parts.append("⇧") }
+        if modifiers.contains(.maskCommand) { parts.append("⌘") }
         return parts.joined()
+    }
+
+    /// Recompute every display label from the stored bindings.
+    func refreshLabels() {
+        focusToggleLabel = Self.labelFor(keyCode: hotkeyKeyCode, modifiers: hotkeyModifiers)
+        confirmLabel = Self.labelFor(keyCode: confirmKeyCode, modifiers: confirmModifiers)
+        dismissLabel = Self.labelFor(keyCode: dismissKeyCode, modifiers: dismissModifiers)
+        expandLabel = Self.labelFor(keyCode: expandKeyCode, modifiers: expandModifiers)
+        collapseLabel = Self.labelFor(keyCode: collapseKeyCode, modifiers: collapseModifiers)
+        cardFocusLabel = Self.labelFor(keyCode: cardFocusKeyCode, modifiers: cardFocusModifiers)
+        digitModifierPrefix = Self.modifierLabel(digitModifiers)
+        doubleTapModifierLabel = Self.modifierLabel(doubleTapModifiers)
     }
 
     /// Detect the key code for "M" based on the current keyboard layout.
@@ -214,7 +535,10 @@ final class GlobalHotkeyManager {
     /// Log to a file for debugging (stdout is lost when backgrounded)
     static func debugLog(_ msg: String) {
         #if DEBUG
-        let path = NSHomeDirectory() + "/.masko-desktop/hotkey-debug.log"
+        // Tests must not write into the real ~/.masko-agent (found after a
+        // test run left this log there before the app ever ran).
+        guard NSClassFromString("XCTest") == nil else { return }
+        let path = NSHomeDirectory() + "/.masko-agent/hotkey-debug.log"
         let line = "\(Date()): \(msg)\n"
         if let handle = FileHandle(forWritingAtPath: path) {
             handle.seekToEndOfFile()
@@ -227,11 +551,10 @@ final class GlobalHotkeyManager {
     }
 
     func start() {
+        accessibilityGranted = AXIsProcessTrusted()
         guard shared.eventTap == nil else { return }
 
-        // Sync UserDefaults → shared state
-        shared.keyCode = hotkeyKeyCode
-        shared.modifiersRaw = hotkeyModifiers.rawValue
+        refreshLabels()
 
         let eventMask: CGEventMask = (
             (1 << CGEventType.keyDown.rawValue) |
@@ -249,13 +572,28 @@ final class GlobalHotkeyManager {
             userInfo: refcon
         ) else {
             let trusted = AXIsProcessTrusted()
-            Self.debugLog("CGEvent tap FAILED — AXIsProcessTrusted=\(trusted)")
-            print("[masko-desktop] CGEvent tap failed — AXIsProcessTrusted=\(trusted)")
+            Self.debugLog("CGEvent tap FAILED — AXIsProcessTrusted=\(trusted), retry=\(tapRetryCount)/\(tapMaxRetries)")
+            print("[masko-agent] CGEvent tap failed — AXIsProcessTrusted=\(trusted), retry=\(tapRetryCount)/\(tapMaxRetries)")
             isActive = false
-            // Only prompt once - if the user already denied, don't keep showing the dialog
-            if !UserDefaults.standard.bool(forKey: "accessibilityDenied") {
-                requestAccessibilityPermission()
-                UserDefaults.standard.set(true, forKey: "accessibilityDenied")
+
+            if trusted {
+                // TCC says yes but Mach port subsystem hasn't caught up yet.
+                // Retry after a delay (up to tapMaxRetries times).
+                if tapRetryCount < tapMaxRetries {
+                    tapRetryCount += 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        self?.start()
+                    }
+                } else {
+                    print("[masko-agent] CGEvent tap failed after \(tapMaxRetries) retries — stale TCC entry?")
+                }
+            } else {
+                // Not trusted yet. Starting hotkeys should never show the
+                // macOS permission dialog by itself; only an explicit user
+                // action may call requestAccessibilityPermission().
+                Self.debugLog("CGEvent tap waiting for explicit Accessibility grant")
+                print("[masko-agent] Global hotkey manager waiting for Accessibility permission")
+                startAccessibilityPolling()
             }
             return
         }
@@ -265,14 +603,20 @@ final class GlobalHotkeyManager {
         CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         isActive = true
-        // Clear denied flag now that accessibility is working
-        UserDefaults.standard.removeObject(forKey: "accessibilityDenied")
+        tapRetryCount = 0
+        accessibilityPollTimer?.invalidate()
+        accessibilityPollTimer = nil
+        startTapHealthCheck()
 
-        Self.debugLog("Started! shortcut=\(shortcutLabel), keyCode=\(shared.keyCode), mods=\(shared.modifiersRaw)")
-        print("[masko-desktop] Global hotkey manager started (shortcut: \(shortcutLabel))")
+        Self.debugLog("Started! shortcut=\(focusToggleLabel), keyCode=\(shared.keyCode), mods=\(shared.modifiersRaw)")
+        print("[masko-agent] Global hotkey manager started (shortcut: \(focusToggleLabel))")
     }
 
     func stop() {
+        accessibilityPollTimer?.invalidate()
+        accessibilityPollTimer = nil
+        tapHealthTimer?.invalidate()
+        tapHealthTimer = nil
         if let tap = shared.eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -283,53 +627,97 @@ final class GlobalHotkeyManager {
         shared.eventTap = nil
         runLoopSource = nil
         isActive = false
-        print("[masko-desktop] Global hotkey manager stopped")
+        print("[masko-agent] Global hotkey manager stopped")
     }
 
-    /// Prompt the macOS Accessibility permission dialog.
-    /// Called from explicit user actions (onboarding, settings) and once from start().
-    func requestAccessibilityPermission() {
-        // Clear denied flag so explicit user requests always show the dialog
-        UserDefaults.standard.removeObject(forKey: "accessibilityDenied")
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(options)
-        if trusted && shared.eventTap == nil {
+    /// Reads the grant again, for when the menu bar menu opens: a grant
+    /// made in System Settings after the 5 minute poll gave up still starts
+    /// the shortcuts. One AXIsProcessTrusted call, sub-ms.
+    func refreshAccessibilityGrant() {
+        accessibilityGranted = AXIsProcessTrusted()
+        if accessibilityGranted && shared.eventTap == nil {
+            tapRetryCount = 0
             start()
         }
     }
 
-    // MARK: - Focus toggle
-
-    func toggleFocus() {
-        // For a menu bar app, toggle the dashboard window (not NSApp activation)
-        // Check for any visible non-panel window (isKeyWindow may be false for menu bar apps)
-        if let dashboardWindow = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey && !($0 is NSPanel) }) {
-            // Dashboard is visible — hide it and return to previous app
-            dashboardWindow.close()
-            NSApp.setActivationPolicy(.accessory)
-            if let app = previousApp {
-                app.activate(options: [])
+    /// Prompt the macOS Accessibility permission dialog.
+    /// Only for an explicit user action: the menu bar's "Allow keyboard
+    /// shortcuts" row.
+    func requestAccessibilityPermission() {
+        tapRetryCount = 0
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
+        let trusted = AXIsProcessTrustedWithOptions(options)
+        accessibilityGranted = trusted
+        if trusted && shared.eventTap == nil {
+            // Already trusted - delay 1s for TCC propagation, then install tap
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.start()
             }
-            previousApp = nil
-            Self.debugLog("toggleFocus: closed dashboard")
-        } else {
-            // Dashboard is hidden — remember current app and show dashboard
-            if let frontmost = NSWorkspace.shared.frontmostApplication,
-               frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
-                previousApp = frontmost
+        } else if !trusted {
+            // macOS shows the AX prompt only once per app signature; after
+            // a past denial the call above is silent. Open the pane
+            // directly so the click always has a visible result.
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
             }
-            AppDelegate.showDashboard()
-            Self.debugLog("toggleFocus: opened dashboard")
+            // Not yet trusted - start polling for when user grants it
+            startAccessibilityPolling()
         }
     }
 
-    // MARK: - Shortcut recording
+    // MARK: - Accessibility polling (1s interval until granted)
 
-    /// Update the focus-toggle shortcut. Called from the Settings shortcut recorder.
-    func setShortcut(keyCode: Int64, modifiers: CGEventFlags) {
-        hotkeyKeyCode = keyCode
-        hotkeyModifiers = modifiers
+    /// Polls AXIsProcessTrusted() every 1s while waiting for the user to grant
+    /// accessibility in System Settings. Stops after success or 5 minutes.
+    private func startAccessibilityPolling() {
+        accessibilityPollTimer?.invalidate()
+        let startTime = Date()
+        accessibilityPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            // Timeout after 5 minutes
+            if Date().timeIntervalSince(startTime) > 300 {
+                print("[masko-agent] Accessibility poll timed out after 5 minutes")
+                timer.invalidate()
+                self.accessibilityPollTimer = nil
+                return
+            }
+            if AXIsProcessTrusted() {
+                print("[masko-agent] Accessibility granted (detected by poll)")
+                self.accessibilityGranted = true
+                timer.invalidate()
+                self.accessibilityPollTimer = nil
+                // Delay 1s for TCC propagation before installing tap
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.tapRetryCount = 0
+                    self?.start()
+                }
+            }
+        }
     }
+
+    // MARK: - Tap health check (5s interval after installation)
+
+    /// Verifies the CGEvent tap is still alive every 5s. macOS can disable
+    /// taps silently (timeout, user input volume, system policy changes).
+    private func startTapHealthCheck() {
+        tapHealthTimer?.invalidate()
+        tapHealthTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            guard let self, let tap = self.shared.eventTap else { return }
+            if !CGEvent.tapIsEnabled(tap: tap) {
+                print("[masko-agent] CGEvent tap was disabled - re-enabling")
+                CGEvent.tapEnable(tap: tap, enable: true)
+                // If re-enable doesn't work, reinstall
+                if !CGEvent.tapIsEnabled(tap: tap) {
+                    print("[masko-agent] Re-enable failed - reinstalling tap")
+                    self.isActive = false
+                    self.tapRetryCount = 0
+                    self.start()
+                }
+            }
+        }
+    }
+
 }
 
 // MARK: - Mach time helper
@@ -371,48 +759,67 @@ private func globalHotkeyCallback(
         GlobalHotkeyManager.debugLog("event: type=\(type.rawValue) keyCode=\(keyCode) flags=\(flags.rawValue)")
     }
 
-    // --- flagsChanged: track Cmd hold state + double-tap Cmd detection ---
+    // --- flagsChanged: track hold state of the configured modifier + double-tap ---
     if type == .flagsChanged {
-        let cmdDown = flags.contains(.maskCommand)
-        let wasCmdDown = state.cmdHeld
-        state.cmdHeld = cmdDown
+        let targetMod = CGEventFlags(rawValue: state.doubleTapModifierRaw)
+        let targetDown = flags.contains(targetMod)
+        let wasTargetDown = state.doubleTapModHeld
+        state.doubleTapModHeld = targetDown
 
-        if cmdDown && !wasCmdDown {
-            // Cmd just pressed — start tracking solitary press
-            state.cmdWasSolitary = true
+        // Check whether any OTHER modifier is held alongside — disqualifies solitary.
+        let allModMask: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
+        let otherMods = allModMask.subtracting(targetMod)
+        let otherHeld = !flags.intersection(otherMods).isEmpty
+
+        if targetDown && !wasTargetDown {
+            // Target modifier just pressed — start tracking solitary press.
+            state.doubleTapModSolitary = !otherHeld
+        } else if targetDown && otherHeld {
+            // Another modifier added while target is held — no longer solitary.
+            state.doubleTapModSolitary = false
         }
 
-        if !cmdDown && wasCmdDown {
-            // Cmd just released
-            if state.cmdWasSolitary {
+        if !targetDown && wasTargetDown {
+            // Target modifier just released
+            if state.doubleTapModSolitary {
                 let now = mach_absolute_time()
-                let elapsed = state.lastCmdReleaseTime > 0 ? machTimeToMs(now - state.lastCmdReleaseTime) : UInt64.max
+                let elapsed = state.lastDoubleTapModReleaseTime > 0
+                    ? machTimeToMs(now - state.lastDoubleTapModReleaseTime)
+                    : UInt64.max
 
-                if state.activeCard == .sessionSwitcher {
-                    // Double-tap while switcher open → confirm
+                let shortcutPolicy = MaskoSurfaceShortcutPolicy(
+                    rawValue: state.surfaceCommandPolicyRaw
+                )
+                if shortcutPolicy.contains(.confirmOnDoubleTap) {
+                    // A surface may declare confirmation on the opening gesture.
                     if elapsed < 400 {
-                        state.lastCmdReleaseTime = 0
-                        DispatchQueue.main.async { manager.onConfirm?() }
+                        state.lastDoubleTapModReleaseTime = 0
+                        DispatchQueue.main.async { manager.onSurfaceCommand?(.confirm) }
                     } else {
-                        state.lastCmdReleaseTime = now
+                        state.lastDoubleTapModReleaseTime = now
                     }
                 } else if elapsed < 400 {
-                    // Double-tap Cmd detected → open session switcher
-                    GlobalHotkeyManager.debugLog("Double-tap Cmd detected — opening session switcher")
-                    state.lastCmdReleaseTime = 0 // reset to prevent triple-tap
-                    DispatchQueue.main.async { manager.onSessionSwitcherOpen?() }
+                    // Double-tap detected → open the radial app menu
+                    GlobalHotkeyManager.debugLog("Double-tap modifier detected — opening app menu")
+                    state.lastDoubleTapModReleaseTime = 0 // reset to prevent triple-tap
+                    DispatchQueue.main.async { manager.onAppMenuOpen?() }
                 } else {
-                    state.lastCmdReleaseTime = now
+                    state.lastDoubleTapModReleaseTime = now
                 }
             } else {
-                // Cmd was used as modifier — reset double-tap tracking
-                state.lastCmdReleaseTime = 0
+                // Modifier was used as a compound or double-tap disabled — reset tracking
+                state.lastDoubleTapModReleaseTime = 0
             }
         }
 
+        // Badges reveal while the CARD modifier (⌃⌥) is held - not the
+        // double-tap modifier - so "hold ⌃⌥ to see badges, then press a digit".
+        let cardModHeld = flags.contains(CGEventFlags(rawValue: state.digitModifierRaw))
+        let cardFocusModHeld = flags.contains(CGEventFlags(rawValue: state.cardFocusModifiersRaw))
         DispatchQueue.main.async {
-            manager.isCmdHeld = cmdDown
-            if !cmdDown { manager.selectedButtonIndex = nil }
+            manager.isCmdHeld = cardModHeld
+            manager.isCardFocusModHeld = cardFocusModHeld
+            if !cardModHeld { manager.selectedButtonIndex = nil }
         }
         return Unmanaged.passUnretained(event)
     }
@@ -420,17 +827,13 @@ private func globalHotkeyCallback(
     // --- keyDown: check for our shortcuts ---
     guard type == .keyDown else { return Unmanaged.passUnretained(event) }
 
-    // When recording a new shortcut, pass all events through to SwiftUI
-    if state.isRecording {
-        return Unmanaged.passUnretained(event)
+    // Any keyDown while the double-tap modifier is held → it's being used as
+    // a compound modifier, not a solitary tap.
+    if state.doubleTapModHeld {
+        state.doubleTapModSolitary = false
     }
 
-    // Any keyDown while Cmd is held → Cmd is being used as modifier, not solitary
-    if state.cmdHeld {
-        state.cmdWasSolitary = false
-    }
-
-    let card = state.activeCard
+    let shortcutPolicy = MaskoSurfaceShortcutPolicy(rawValue: state.surfaceCommandPolicyRaw)
 
     // Check focus-toggle shortcut (configurable, default ⌘M)
     let requiredMods = CGEventFlags(rawValue: state.modifiersRaw)
@@ -443,79 +846,56 @@ private func globalHotkeyCallback(
         return nil // consume
     }
 
-    // --- Session switcher: arrow keys, Tab (only when switcher is the active card) ---
-    if card == .sessionSwitcher {
-        // Arrow Down or Arrow Right: next session
-        if keyCode == 125 || keyCode == 124 {
-            DispatchQueue.main.async { manager.onSessionSwitcherNext?() }
-            return nil
-        }
-        // Arrow Up or Arrow Left: previous session
-        if keyCode == 126 || keyCode == 123 {
-            DispatchQueue.main.async { manager.onSessionSwitcherPrev?() }
-            return nil
-        }
-        // Tab: next session (Shift+Tab: previous)
-        if keyCode == 48 {
-            if flags.contains(.maskShift) {
-                DispatchQueue.main.async { manager.onSessionSwitcherPrev?() }
-            } else {
-                DispatchQueue.main.async { manager.onSessionSwitcherNext?() }
-            }
-            return nil
-        }
+    // Check hide/show-mascot shortcut (configurable, default ⌃⌥H)
+    if keyCode == state.hideKeyCode && activeFlags == CGEventFlags(rawValue: state.hideModifiersRaw) {
+        DispatchQueue.main.async { manager.onToggleHideMascot?() }
+        return nil // consume
     }
 
-    // Esc (no modifiers): dismiss the topmost card
-    if keyCode == 53 && !flags.contains(.maskCommand) && card != .none {
-        // Skip plain ESC for permission cards to prevent accidental deny
-        // (CJK input methods use ESC to clear input). Use Cmd+ESC instead.
-        if card == .permission || card == .expandedPermission {
-            return Unmanaged.passUnretained(event) // pass through
-        }
-        DispatchQueue.main.async { manager.onDismiss?() }
+    // The modal's own focused editor gets first refusal. A visible modal owns
+    // surface commands before an older key panel. This distinction requires
+    // logical surface identity, not merely "some OverlayPanel is key".
+    if state.localRouteOwnsActiveCommand() {
+        return Unmanaged.passUnretained(event)
+    }
+
+    // A visible modal owns surface commands before an older key panel. This is
+    // what prevents a previously focused app panel from closing underneath an
+    // app menu, dialog, or space.
+    if state.surfaceCommandIsModal,
+       let command = MaskoSurfaceShortcutMapper.command(
+        keyCode: keyCode,
+        modifiers: activeFlags.rawValue,
+        policy: shortcutPolicy,
+        configuration: state.surfaceShortcutConfiguration
+    ) {
+        DispatchQueue.main.async { manager.onSurfaceCommand?(command) }
         return nil
     }
 
-    // Cmd-only shortcuts (no Shift/Ctrl/Option)
-    if flags.contains(.maskCommand) &&
-       !flags.contains(.maskShift) &&
-       !flags.contains(.maskControl) &&
-       !flags.contains(.maskAlternate) {
+    // A focused panel resolves local commands in its AppKit/WebKit event path,
+    // after its active text control and IME have declined them.
+    if state.hasLocalCommandWindow() {
+        return Unmanaged.passUnretained(event)
+    }
 
-        // ⌘1-9: select Nth item within topmost card
-        let digitKeyCodes: [Int64: Int] = [
-            18: 1, 19: 2, 20: 3, 21: 4, 23: 5,
-            22: 6, 26: 7, 28: 8, 25: 9,
-        ]
-        if let digit = digitKeyCodes[keyCode], card != .none {
-            DispatchQueue.main.async { manager.onSelect?(digit - 1) }
-            return nil
-        }
+    // Async cards wait briefly before accepting a global command so a key
+    // committed to another app cannot land on a newly appeared card.
+    if shortcutPolicy.contains(.activationDelay),
+       state.cardAppearedAtMachTime != 0,
+       machTimeToMs(mach_absolute_time() - state.cardAppearedAtMachTime) < 600 {
+        return Unmanaged.passUnretained(event)
+    }
 
-        // ⌘Enter: confirm the topmost card
-        if keyCode == 36, card != .none {
-            DispatchQueue.main.async { manager.onConfirm?() }
-            return nil
-        }
-
-        // ⌘L: collapse permission (permission or expanded permission)
-        if keyCode == 37, card == .permission || card == .expandedPermission {
-            DispatchQueue.main.async { manager.onCollapsePermission?() }
-            return nil
-        }
-
-        // ⌘P: expand/collapse permission to fullscreen (P = keyCode 35)
-        if keyCode == 35, card == .permission || card == .expandedPermission {
-            DispatchQueue.main.async { manager.onExpandPermission?() }
-            return nil
-        }
-
-        // ⌘Esc: dismiss the topmost card
-        if keyCode == 53, card != .none {
-            DispatchQueue.main.async { manager.onDismiss?() }
-            return nil
-        }
+    if !state.surfaceCommandIsModal,
+       let command = MaskoSurfaceShortcutMapper.command(
+        keyCode: keyCode,
+        modifiers: activeFlags.rawValue,
+        policy: shortcutPolicy,
+        configuration: state.surfaceShortcutConfiguration
+    ) {
+        DispatchQueue.main.async { manager.onSurfaceCommand?(command) }
+        return nil
     }
 
     return Unmanaged.passUnretained(event) // pass through
@@ -526,7 +906,7 @@ private func globalHotkeyCallback(
 private func keyCodeToString(_ keyCode: Int64) -> String {
     // Special keys (not affected by keyboard layout)
     let specialKeys: [Int64: String] = [
-        49: "Space", 50: "`", 51: "Delete", 53: "Esc", 36: "Return", 48: "Tab",
+        49: "␣", 50: "`", 51: "⌫", 53: "⎋", 36: "↩", 48: "⇥",
         122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
         98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
         123: "←", 124: "→", 125: "↓", 126: "↑",

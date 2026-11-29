@@ -1,64 +1,64 @@
 import XCTest
-@testable import masko_code
+@testable import masko
 
 final class StatsOverlayVisibilityTests: XCTestCase {
     func testHiddenWhenAllMetricsAreZero() {
-        XCTAssertFalse(
-            StatsOverlayVisibility.shouldShow(
-                activeSessions: 0,
-                activeSubagents: 0,
+        XCTAssertTrue(
+            AgentStatsDisplayState.Stats(
+                activeSessionCount: 0,
+                activeSubagentCount: 0,
                 compactCount: 0,
-                pendingPermissions: 0,
-                runningSessions: 0
-            )
+                activeInteractionCount: 0,
+                runningSessionCount: 0
+            ).isEmpty
         )
     }
 
     func testVisibleWhenAnyMetricIsNonZero() {
-        XCTAssertTrue(
-            StatsOverlayVisibility.shouldShow(
-                activeSessions: 1,
-                activeSubagents: 0,
+        XCTAssertFalse(
+            AgentStatsDisplayState.Stats(
+                activeSessionCount: 1,
+                activeSubagentCount: 0,
                 compactCount: 0,
-                pendingPermissions: 0,
-                runningSessions: 0
-            )
+                activeInteractionCount: 0,
+                runningSessionCount: 0
+            ).isEmpty
         )
-        XCTAssertTrue(
-            StatsOverlayVisibility.shouldShow(
-                activeSessions: 0,
-                activeSubagents: 1,
+        XCTAssertFalse(
+            AgentStatsDisplayState.Stats(
+                activeSessionCount: 0,
+                activeSubagentCount: 1,
                 compactCount: 0,
-                pendingPermissions: 0,
-                runningSessions: 0
-            )
+                activeInteractionCount: 0,
+                runningSessionCount: 0
+            ).isEmpty
         )
-        XCTAssertTrue(
-            StatsOverlayVisibility.shouldShow(
-                activeSessions: 0,
-                activeSubagents: 0,
+        XCTAssertFalse(
+            AgentStatsDisplayState.Stats(
+                activeSessionCount: 0,
+                activeSubagentCount: 0,
                 compactCount: 1,
-                pendingPermissions: 0,
-                runningSessions: 0
-            )
+                activeInteractionCount: 0,
+                runningSessionCount: 0
+            ).isEmpty
         )
-        XCTAssertTrue(
-            StatsOverlayVisibility.shouldShow(
-                activeSessions: 0,
-                activeSubagents: 0,
+        XCTAssertFalse(
+            AgentStatsDisplayState.Stats(
+                activeSessionCount: 0,
+                activeSubagentCount: 0,
                 compactCount: 0,
-                pendingPermissions: 1,
-                runningSessions: 0
-            )
+                activeInteractionCount: 1,
+                runningSessionCount: 0
+            ).isEmpty
         )
-        XCTAssertTrue(
-            StatsOverlayVisibility.shouldShow(
-                activeSessions: 0,
-                activeSubagents: 0,
+        XCTAssertFalse(
+            AgentStatsDisplayState.Stats(
+                activeSessionCount: 0,
+                activeSubagentCount: 0,
                 compactCount: 0,
-                pendingPermissions: 0,
-                runningSessions: 1
-            )
+                activeInteractionCount: 0,
+                runningSessionCount: 1
+            ).isEmpty
         )
     }
 }

@@ -1,12 +1,20 @@
 .build/
 build/
 .swiftpm/
-Package.resolved
 .DS_Store
 *.xcodeproj
 xcuserdata/
 DerivedData/
+__pycache__/
+*.pyc
 
 # Gradle (JetBrains plugin)
 .gradle/
 .kotlin/
+
+# Skills live in skills/; these two links let Codex and Claude Code find them.
+.agents/*
+!.agents/skills
+.claude/*
+!.claude/skills
+.codex/

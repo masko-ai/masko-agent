@@ -53,7 +53,7 @@ enum ExtensionInstaller {
         ),
         (
             // Antigravity's extension host crashes (SIGABRT) during module resolution.
-            // Skip auto-install, but keep it available for manual install from Settings.
+            // Skip automatic install and status probing until its CLI can be safely queried.
             "com.google.antigravity",
             "antigravity",
             "antigravity",
@@ -81,25 +81,84 @@ enum ExtensionInstaller {
 
     // MARK: - IDE Status
 
-    struct IDEStatus: Identifiable {
+    struct IDEStatus: Identifiable, Sendable {
+        struct ProbeFailure: Equatable, Sendable {
+            enum Kind: String, Sendable {
+                case timedOut = "timed_out"
+                case notExecutable = "not_executable"
+                case launchFailed = "launch_failed"
+                case nonzeroExit = "nonzero_exit"
+                case unexpected
+
+                var isOperationalError: Bool {
+                    switch self {
+                    case .notExecutable, .launchFailed, .unexpected:
+                        return true
+                    case .timedOut, .nonzeroExit:
+                        return false
+                    }
+                }
+            }
+
+            let kind: Kind
+            let message: String
+        }
+
+        enum State: Equatable, Sendable {
+            case notDetected
+            case notInstalled
+            case installed
+            case probeFailed(ProbeFailure)
+
+            var name: String {
+                switch self {
+                case .notDetected: return "not_detected"
+                case .notInstalled: return "not_installed"
+                case .installed: return "installed"
+                case .probeFailed: return "probe_failed"
+                }
+            }
+        }
+
         let name: String
         let command: String
-        let isDetected: Bool
-        let isInstalled: Bool
+        let state: State
         var id: String { command }
+
+        var isDetected: Bool {
+            if case .notDetected = state { return false }
+            return true
+        }
+
+        var isInstalled: Bool {
+            if case .installed = state { return true }
+            return false
+        }
+
+        var probeFailure: ProbeFailure? {
+            if case .probeFailed(let failure) = state { return failure }
+            return nil
+        }
+
+        var checkError: String? { probeFailure?.message }
     }
+
+    private static let statusProbeTimeout: TimeInterval = 8
 
     /// Returns per-IDE detection and installation status for all supported IDEs.
     static func allIDEStatuses() -> [IDEStatus] {
-        var statuses = vscodeConfigs.map { ide -> IDEStatus in
+        var statuses = vscodeConfigs.compactMap { ide -> IDEStatus? in
+            // Honor skipAutoInstall on the read path. Probing the CLI of an
+            // IDE marked skipAutoInstall (e.g. Antigravity) would shell out
+            // `<cli> --list-extensions`, which crashes the host with SIGABRT
+            // during module resolution.
+            if ide.skipAutoInstall { return nil }
             let cliPath = resolveCommand(ide)
-            let detected = cliPath != nil
-            let installed = detected && extensionInstalled(cliPath: cliPath!)
+            let state = cliPath.map { extensionState(cliPath: $0) } ?? .notDetected
             return IDEStatus(
                 name: ideName(for: ide.command),
                 command: ide.command,
-                isDetected: detected,
-                isInstalled: installed
+                state: state
             )
         }
         // JetBrains IDEs
@@ -110,8 +169,7 @@ enum ExtensionInstaller {
             return IDEStatus(
                 name: jb.name,
                 command: jb.scheme,  // Use scheme as the command identifier
-                isDetected: true,
-                isInstalled: installed
+                state: installed ? .installed : .notInstalled
             )
         }
         return statuses
@@ -125,50 +183,16 @@ enum ExtensionInstaller {
     /// Re-install the extension if the bundled version is newer than what was last installed.
     /// Called on app launch to ensure updates propagate automatically.
     static func upgradeIfNeeded() {
-        let lastInstalled = UserDefaults.standard.string(forKey: "ideExtensionVersion") ?? "0"
+        let lastInstalled = UserDefaults.app.string(forKey: "ideExtensionVersion") ?? "0"
         guard bundledVersion.compare(lastInstalled, options: .numeric) == .orderedDescending else { return }
         DispatchQueue.global(qos: .utility).async {
             do {
                 try install()
-                UserDefaults.standard.set(bundledVersion, forKey: "ideExtensionVersion")
+                UserDefaults.app.set(bundledVersion, forKey: "ideExtensionVersion")
             } catch {
-                print("[masko-desktop] Extension upgrade failed: \(error)")
+                print("[masko-agent] Extension upgrade failed: \(error)")
             }
         }
-    }
-
-    /// Check if the extension is installed in any detected IDE
-    static func isInstalled() -> Bool {
-        // VS Code family
-        for ide in vscodeConfigs {
-            if let path = resolveCommand(ide),
-               extensionInstalled(cliPath: path) {
-                return true
-            }
-        }
-        // JetBrains family
-        for jb in jetbrainsConfigs {
-            if FileManager.default.fileExists(atPath: jb.appPath),
-               jetbrainsPluginInstalled(bundleId: jb.bundleId) {
-                return true
-            }
-        }
-        return false
-    }
-
-    /// Detect which IDEs are available on the system
-    static func availableIDEs() -> [(name: String, command: String)] {
-        var result = vscodeConfigs.compactMap { ide -> (name: String, command: String)? in
-            resolveCommand(ide) != nil
-                ? (name: ideName(for: ide.command), command: ide.command)
-                : nil
-        }
-        result += jetbrainsConfigs.compactMap { jb in
-            FileManager.default.fileExists(atPath: jb.appPath)
-                ? (name: jb.name, command: jb.scheme)
-                : nil
-        }
-        return result
     }
 
     /// Install the extension into all detected IDEs (skips IDEs with skipAutoInstall)
@@ -181,14 +205,12 @@ enum ExtensionInstaller {
             for ide in vscodeConfigs {
                 if ide.skipAutoInstall { continue }
                 guard let cliPath = resolveCommand(ide) else { continue }
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: cliPath)
-                process.arguments = ["--install-extension", vsixPath, "--force"]
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                try process.run()
-                process.waitUntilExit()
-                if process.terminationStatus == 0 {
+                let result = try SafeProcessRunner.run(
+                    executablePath: cliPath,
+                    arguments: ["--install-extension", vsixPath, "--force"],
+                    timeout: 20
+                )
+                if result.succeeded {
                     installed = true
                 }
             }
@@ -219,14 +241,12 @@ enum ExtensionInstaller {
             guard FileManager.default.fileExists(atPath: vsixPath) else {
                 throw ExtensionError.vsixNotFound
             }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: cliPath)
-            process.arguments = ["--install-extension", vsixPath, "--force"]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
+            let result = try SafeProcessRunner.run(
+                executablePath: cliPath,
+                arguments: ["--install-extension", vsixPath, "--force"],
+                timeout: 20
+            )
+            guard result.succeeded else {
                 throw ExtensionError.noIDEFound
             }
             return
@@ -246,46 +266,51 @@ enum ExtensionInstaller {
         throw ExtensionError.noIDEFound
     }
 
+    /// Uninstall the extension for a single IDE, by `command` (VS Code family)
+    /// or `scheme` (JetBrains family), mirroring ``install(command:)``.
+    /// Throws on CLI failure or missing plugin directory so callers can
+    /// surface the failure in the UI instead of leaving the user with a
+    /// silent half-uninstalled state.
+    static func uninstall(command: String) throws {
+        if let ide = vscodeConfigs.first(where: { $0.command == command }),
+           let cliPath = resolveCommand(ide) {
+            let result = try SafeProcessRunner.run(
+                executablePath: cliPath,
+                arguments: ["--uninstall-extension", extensionId],
+                timeout: 20
+            )
+            guard result.succeeded else {
+                throw ExtensionError.noIDEFound
+            }
+            return
+        }
+
+        if let jb = jetbrainsConfigs.first(where: { $0.scheme == command }),
+           let pluginsDir = jetbrainsPluginsDir(bundleId: jb.bundleId) {
+            let pluginDir = (pluginsDir as NSString).appendingPathComponent("masko-terminal-focus")
+            try FileManager.default.removeItem(atPath: pluginDir)
+            return
+        }
+
+        throw ExtensionError.noIDEFound
+    }
+
     /// Uninstall the extension from all detected IDEs
     static func uninstall() {
         // VS Code family
         for ide in vscodeConfigs {
             guard let cliPath = resolveCommand(ide) else { continue }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: cliPath)
-            process.arguments = ["--uninstall-extension", extensionId]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try? process.run()
-            process.waitUntilExit()
+            _ = try? SafeProcessRunner.run(
+                executablePath: cliPath,
+                arguments: ["--uninstall-extension", extensionId],
+                timeout: 20
+            )
         }
         // JetBrains family
         for jb in jetbrainsConfigs {
             guard let pluginsDir = jetbrainsPluginsDir(bundleId: jb.bundleId) else { continue }
             let pluginDir = (pluginsDir as NSString).appendingPathComponent("masko-terminal-focus")
             try? FileManager.default.removeItem(atPath: pluginDir)
-        }
-    }
-
-    /// Open a test URI so the IDE shows the "allow this extension?" popup right away.
-    static func triggerPermissionPrompt() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            // Try VS Code family first
-            for ide in vscodeConfigs {
-                guard resolveCommand(ide) != nil else { continue }
-                if let url = URL(string: "\(ide.scheme)://masko.masko-terminal-focus/setup") {
-                    NSWorkspace.shared.open(url)
-                    return
-                }
-            }
-            // Try JetBrains family
-            for jb in jetbrainsConfigs {
-                guard FileManager.default.fileExists(atPath: jb.appPath) else { continue }
-                if let url = URL(string: "\(jb.scheme)://masko-terminal-focus/setup") {
-                    NSWorkspace.shared.open(url)
-                    return
-                }
-            }
         }
     }
 
@@ -327,40 +352,53 @@ enum ExtensionInstaller {
     }
 
     private static func whichCommand(_ command: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
-        process.arguments = [command]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (path?.isEmpty == false) ? path : nil
-        } catch {
+        guard let result = try? SafeProcessRunner.run(
+            executablePath: "/usr/bin/which",
+            arguments: [command],
+            timeout: 1
+        ), result.succeeded else {
             return nil
+        }
+        let path = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return path.isEmpty ? nil : path
+    }
+
+    private static func extensionState(cliPath: String) -> IDEStatus.State {
+        do {
+            let result = try SafeProcessRunner.run(
+                executablePath: cliPath,
+                arguments: ["--list-extensions"],
+                timeout: statusProbeTimeout
+            )
+            guard result.succeeded else {
+                let message = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .probeFailed(.init(
+                    kind: .nonzeroExit,
+                    message: message.isEmpty
+                        ? "Extension list command exited with \(result.terminationStatus)."
+                        : message
+                ))
+            }
+            let output = result.stdout
+            return output.contains(extensionId) ? .installed : .notInstalled
+        } catch {
+            return .probeFailed(probeFailure(from: error))
         }
     }
 
-    private static func extensionInstalled(cliPath: String) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: cliPath)
-        process.arguments = ["--list-extensions"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output = String(data: data, encoding: .utf8) ?? ""
-            return output.contains(extensionId)
-        } catch {
-            return false
+    private static func probeFailure(from error: Error) -> IDEStatus.ProbeFailure {
+        let kind: IDEStatus.ProbeFailure.Kind
+        switch error {
+        case SafeProcessRunner.Failure.timedOut:
+            kind = .timedOut
+        case SafeProcessRunner.Failure.notExecutable:
+            kind = .notExecutable
+        case SafeProcessRunner.Failure.launchFailed:
+            kind = .launchFailed
+        default:
+            kind = .unexpected
         }
+        return IDEStatus.ProbeFailure(kind: kind, message: error.localizedDescription)
     }
 
     private static func bundledVSIXPath() -> String {
@@ -374,7 +412,7 @@ enum ExtensionInstaller {
             return path
         }
         // Development fallback
-        return NSHomeDirectory() + "/.masko-desktop/extensions/masko-terminal-focus.vsix"
+        return NSHomeDirectory() + "/.masko-agent/extensions/masko-terminal-focus.vsix"
     }
 
     private static func ideName(for command: String) -> String {
@@ -495,7 +533,7 @@ enum ExtensionInstaller {
         if let path = Bundle.main.path(forResource: "masko-terminal-focus-jetbrains", ofType: "zip") {
             return path
         }
-        return NSHomeDirectory() + "/.masko-desktop/extensions/masko-terminal-focus-jetbrains.zip"
+        return NSHomeDirectory() + "/.masko-agent/extensions/masko-terminal-focus-jetbrains.zip"
     }
 
     enum ExtensionError: LocalizedError {

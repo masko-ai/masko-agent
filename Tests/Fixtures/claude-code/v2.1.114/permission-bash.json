@@ -1,0 +1,15 @@
+{
+  "cwd": "/Users/test/projects/masko/masko-desktop",
+  "hook_event_name": "PermissionRequest",
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/691f6a02-c471-479d-9671-200bddbf7e38.jsonl",
+  "shell_pid": 11884,
+  "tool_input": {
+    "command": "git status",
+    "description": "Check working tree"
+  },
+  "session_id": "691f6a02-c471-479d-9671-200bddbf7e38",
+  "permission_mode": "default",
+  "terminal_pid": 6816,
+  "tool_use_id": "toolu_01FBxnqsWMokC4aQfiCwdNXU",
+  "tool_name": "Bash"
+}

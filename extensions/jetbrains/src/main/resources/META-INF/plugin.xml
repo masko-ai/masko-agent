@@ -2,7 +2,7 @@
     <id>ai.masko.terminal-focus</id>
     <name>Masko Terminal Focus</name>
     <vendor url="https://masko.ai">Masko</vendor>
-    <description>Allows Masko Code to focus specific terminal tabs in JetBrains IDEs.</description>
+    <description>Allows Masko to focus specific terminal tabs in JetBrains IDEs.</description>
 
     <depends>com.intellij.modules.platform</depends>
 

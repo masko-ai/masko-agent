@@ -135,6 +135,9 @@ enum CodexEventMapper {
                     ),
                 ]
             case "task_complete":
+                // The single per-turn completion. `item_completed` is not one:
+                // Codex Desktop writes it for every turn item (reasoning, tool
+                // calls, messages), so it is left unmapped.
                 let lastMessage = payload["last_agent_message"] as? String
                 var events = [
                     AgentEvent(
@@ -143,7 +146,8 @@ enum CodexEventMapper {
                         cwd: workingContext.cwd,
                         source: source,
                         reason: "completed",
-                        lastAssistantMessage: lastMessage
+                        lastAssistantMessage: lastMessage,
+                        taskId: payload["turn_id"] as? String
                     ),
                 ]
                 if !AgentEvent.looksLikeQuestionPrompt(lastMessage) {
@@ -166,22 +170,19 @@ enum CodexEventMapper {
                         sessionId: sessionId,
                         cwd: workingContext.cwd,
                         source: source,
-                        reason: payload["reason"] as? String ?? "interrupted"
+                        reason: payload["reason"] as? String ?? "interrupted",
+                        taskId: payload["turn_id"] as? String
                     ),
                 ]
             case "request_user_input":
-                let toolUseId = payload["call_id"] as? String
-                var toolInput = payload
-                toolInput.removeValue(forKey: "type")
+                var arguments = payload
+                arguments.removeValue(forKey: "type")
                 result.events = [
-                    AgentEvent(
-                        hookEventName: HookEventType.permissionRequest.rawValue,
+                    questionPermissionRequest(
+                        arguments: arguments,
                         sessionId: sessionId,
                         cwd: workingContext.cwd,
-                        toolName: "AskUserQuestion",
-                        toolInput: codableMap(toolInput),
-                        toolUseId: toolUseId,
-                        message: codexQuestionMessage(arguments: toolInput),
+                        toolUseId: payload["call_id"] as? String,
                         source: source
                     ),
                 ]
@@ -198,6 +199,12 @@ enum CodexEventMapper {
                     ),
                 ]
                 if shouldSynthesizeQuestionPermission(message: message, phase: payload["phase"] as? String) {
+                    // This question carries no call_id, so without a stable id
+                    // its card could never be matched/dismissed by toolUseId and
+                    // would orphan around the mascot. Derive a deterministic id
+                    // from the record timestamp: stable across re-parses, and
+                    // distinct for two separately-emitted questions.
+                    let questionId = "codex-question-\(sessionId)-\((json["timestamp"] as? String) ?? message)"
                     events.append(
                         AgentEvent(
                             hookEventName: HookEventType.permissionRequest.rawValue,
@@ -205,6 +212,7 @@ enum CodexEventMapper {
                             cwd: workingContext.cwd,
                             toolName: "AskUserQuestion",
                             toolInput: codableMap(codexQuestionToolInput(message: message)),
+                            toolUseId: questionId,
                             message: message,
                             source: source
                         )
@@ -236,14 +244,20 @@ enum CodexEventMapper {
                     ),
                 ]
             case "token_count":
+                let (input, output, cacheRead) = codexExtractTokenCounts(payload: payload)
                 result.events = [
                     AgentEvent(
                         hookEventName: HookEventType.notification.rawValue,
                         sessionId: sessionId,
                         cwd: workingContext.cwd,
-                        message: codexTokenCountMessage(payload: payload),
+                        // Readers key on notificationType and the token fields;
+                        // the text is never shown.
+                        message: "Codex token usage updated",
                         notificationType: "codex_token_count",
-                        source: source
+                        source: source,
+                        inputTokens: input,
+                        outputTokens: output,
+                        cacheReadInputTokens: cacheRead
                     ),
                 ]
             case "request_permissions":
@@ -364,20 +378,13 @@ enum CodexEventMapper {
             case "context_compacted":
                 result.events = [
                     AgentEvent(
-                        hookEventName: HookEventType.preCompact.rawValue,
+                        hookEventName: HookEventType.postCompact.rawValue,
                         sessionId: sessionId,
                         cwd: workingContext.cwd,
                         source: source,
                         reason: "context_compacted"
                     ),
                 ]
-            case "item_completed":
-                result.events = mapItemCompletedEvent(
-                    payload: payload,
-                    sessionId: sessionId,
-                    cwd: workingContext.cwd,
-                    source: source
-                )
             case "entered_review_mode", "exited_review_mode":
                 result.events = [
                     AgentEvent(
@@ -395,7 +402,7 @@ enum CodexEventMapper {
         case "compacted":
             result.events = [
                 AgentEvent(
-                    hookEventName: HookEventType.preCompact.rawValue,
+                    hookEventName: HookEventType.postCompact.rawValue,
                     sessionId: sessionId,
                     cwd: workingContext.cwd,
                     source: source,
@@ -416,21 +423,21 @@ enum CodexEventMapper {
                 context: workingContext
             )
 
-        case "function_call":
-            if let updatedContext = recordToolCallContext(payload: payload, context: workingContext) {
+        case "function_call", "function_call_output":
+            // Older Codex logs write tool calls as top-level records whose
+            // payload may lack its own type. They map exactly like the
+            // response_item form, including the async-question receipt guard.
+            var toolPayload = payload
+            if toolPayload["type"] == nil {
+                toolPayload["type"] = recordType
+            }
+            if recordType == "function_call",
+               let updatedContext = recordToolCallContext(payload: toolPayload, context: workingContext) {
                 workingContext = updatedContext
                 result.context = workingContext
             }
-            result.events = mapLegacyToolCall(
-                payload: payload,
-                sessionId: sessionId,
-                cwd: workingContext.cwd,
-                source: source
-            )
-
-        case "function_call_output":
-            result.events = mapLegacyToolOutput(
-                payload: payload,
+            result.events = mapToolEvents(
+                payload: toolPayload,
                 sessionId: sessionId,
                 cwd: workingContext.cwd,
                 source: source,
@@ -470,9 +477,12 @@ enum CodexEventMapper {
                 ),
             ]
 
-            // Codex does not emit Claude-style PermissionRequest hooks.
-            // When a tool call explicitly asks for escalated sandbox permissions,
-            // synthesize a permission request so the existing mascot approval UX can react.
+            // Fallback path for older Codex versions (pre-PR openai/codex#17563,
+            // merged 2026-04-17) that don't emit PermissionRequest hooks.
+            // When a tool call asks for escalated sandbox permissions, synthesize
+            // a permission request so the mascot approval UX can react. Newer
+            // Codex installs invoke our hook directly — CodexSource dedupes the
+            // JSONL-synthesized event by (sessionId, toolUseId).
             if requiresEscalatedPermission(arguments) {
                 events.append(
                     AgentEvent(
@@ -492,14 +502,11 @@ enum CodexEventMapper {
                 )
             } else if isRequestUserInput(toolName: toolName, arguments: arguments) {
                 events.append(
-                    AgentEvent(
-                        hookEventName: HookEventType.permissionRequest.rawValue,
+                    questionPermissionRequest(
+                        arguments: arguments,
                         sessionId: sessionId,
                         cwd: cwd,
-                        toolName: "AskUserQuestion",
-                        toolInput: codableMap(arguments),
                         toolUseId: toolUseId,
-                        message: codexQuestionMessage(arguments: arguments),
                         source: source
                     )
                 )
@@ -507,11 +514,15 @@ enum CodexEventMapper {
             return events
 
         case "function_call_output", "custom_tool_call_output":
+            let toolName = resolvedToolName(payload: payload, context: context)
+            // An async question's output is Codex's delivery receipt
+            // (`{"accepted":true}`), not the user's answer. Mapping it would
+            // close the question card a second after it opens.
+            guard toolName != asyncQuestionToolName else { return [] }
             let output = toolOutput(payload["output"])
             let hookName = isToolOutputFailure(payload: payload, output: output)
                 ? HookEventType.postToolUseFailure.rawValue
                 : HookEventType.postToolUse.rawValue
-            let toolName = resolvedToolName(payload: payload, context: context)
             return [
                 AgentEvent(
                     hookEventName: hookName,
@@ -524,6 +535,19 @@ enum CodexEventMapper {
                 ),
             ]
         case "message":
+            if isAsyncQuestionReply(payload: payload) {
+                // The user answered an async question inside the running turn.
+                // Codex reports that answer to hooks as UserPromptSubmit, so
+                // the session-log fallback does the same.
+                return [
+                    AgentEvent(
+                        hookEventName: HookEventType.userPromptSubmit.rawValue,
+                        sessionId: sessionId,
+                        cwd: cwd,
+                        source: source
+                    ),
+                ]
+            }
             guard !shouldIgnoreResponseMessageNotification(payload: payload) else { return [] }
             guard let message = codexResponseMessageText(payload: payload) else { return [] }
             let role = payload["role"] as? String
@@ -585,86 +609,6 @@ enum CodexEventMapper {
         default:
             return []
         }
-    }
-
-    private static func mapLegacyToolCall(
-        payload: [String: Any],
-        sessionId: String,
-        cwd: String?,
-        source: String
-    ) -> [AgentEvent] {
-        let arguments = toolArguments(
-            payload: payload,
-            payloadType: payload["type"] as? String ?? "function_call"
-        )
-        let toolName = payload["name"] as? String ?? "tool"
-        let toolUseId = payload["call_id"] as? String ?? payload["id"] as? String
-        var events: [AgentEvent] = [
-            AgentEvent(
-                hookEventName: HookEventType.preToolUse.rawValue,
-                sessionId: sessionId,
-                cwd: cwd,
-                toolName: toolName,
-                toolInput: codableMap(arguments),
-                toolUseId: toolUseId,
-                source: source
-            ),
-        ]
-        if requiresEscalatedPermission(arguments) {
-            events.append(
-                AgentEvent(
-                    hookEventName: HookEventType.permissionRequest.rawValue,
-                    sessionId: sessionId,
-                    cwd: cwd,
-                    toolName: toolName,
-                    toolInput: codableMap(arguments),
-                    toolUseId: toolUseId,
-                    message: codexPermissionMessage(toolName: toolName, arguments: arguments),
-                    source: source,
-                    permissionSuggestions: codexPermissionSuggestions(
-                        toolName: toolName,
-                        arguments: arguments
-                    )?.map(AnyCodable.init)
-                )
-            )
-        } else if isRequestUserInput(toolName: toolName, arguments: arguments) {
-            events.append(
-                AgentEvent(
-                    hookEventName: HookEventType.permissionRequest.rawValue,
-                    sessionId: sessionId,
-                    cwd: cwd,
-                    toolName: "AskUserQuestion",
-                    toolInput: codableMap(arguments),
-                    toolUseId: toolUseId,
-                    message: codexQuestionMessage(arguments: arguments),
-                    source: source
-                )
-            )
-        }
-        return events
-    }
-
-    private static func mapLegacyToolOutput(
-        payload: [String: Any],
-        sessionId: String,
-        cwd: String?,
-        source: String,
-        context: CodexSessionContext
-    ) -> [AgentEvent] {
-        let output = toolOutput(payload["output"])
-        return [
-            AgentEvent(
-                hookEventName: isToolOutputFailure(payload: payload, output: output)
-                    ? HookEventType.postToolUseFailure.rawValue
-                    : HookEventType.postToolUse.rawValue,
-                sessionId: sessionId,
-                cwd: cwd,
-                toolName: resolvedToolName(payload: payload, context: context),
-                toolResponse: codableMap(output),
-                toolUseId: payload["call_id"] as? String ?? payload["id"] as? String,
-                source: source
-            ),
-        ]
     }
 
     private static func parseJSONObject(_ value: Any?) -> [String: Any]? {
@@ -820,8 +764,114 @@ enum CodexEventMapper {
     }
 
     private static func isRequestUserInput(toolName: String, arguments: [String: Any]) -> Bool {
-        guard toolName == "request_user_input" else { return false }
+        guard toolName == "request_user_input" || toolName == asyncQuestionToolName else { return false }
         return arguments["questions"] != nil
+    }
+
+    /// Codex Desktop asks questions without blocking the turn.
+    static let asyncQuestionToolName = "request_user_input_async"
+
+    private static func questionPermissionRequest(
+        arguments: [String: Any],
+        sessionId: String,
+        cwd: String?,
+        toolUseId: String?,
+        source: String
+    ) -> AgentEvent {
+        let input = normalizedQuestionInput(arguments)
+        return AgentEvent(
+            hookEventName: HookEventType.permissionRequest.rawValue,
+            sessionId: sessionId,
+            cwd: cwd,
+            toolName: "AskUserQuestion",
+            toolInput: codableMap(input),
+            toolUseId: toolUseId,
+            message: codexQuestionMessage(arguments: input),
+            source: source
+        )
+    }
+
+    /// Codex question tools send two shapes: `request_user_input` uses
+    /// `questions[].question` with `{label, description}` options, and
+    /// `request_user_input_async` uses `questions[].title` with plain string
+    /// options (or null). Question cards read the first shape.
+    private static func normalizedQuestionInput(_ arguments: [String: Any]) -> [String: Any] {
+        guard let questions = arguments["questions"] as? [Any] else { return arguments }
+        var normalized = arguments
+        normalized["questions"] = questions.compactMap { element -> [String: Any]? in
+            guard var question = element as? [String: Any] else { return nil }
+            if nonEmptyString(question["question"]) == nil,
+               let title = nonEmptyString(question["title"]) {
+                question["question"] = title
+            }
+            let options = question["options"] as? [Any] ?? []
+            question["options"] = options.compactMap { option -> [String: Any]? in
+                if let label = nonEmptyString(option) {
+                    return ["label": label]
+                }
+                return option as? [String: Any]
+            }
+            return question
+        }
+        return normalized
+    }
+
+    /// Codex Desktop delivers an async question answer as a user message that
+    /// wraps `<send_user_message_question_reply>` JSON. Each reply's
+    /// `questionItemId` is `["request_user_input_async","<call_id>",<index>]`.
+    private static func isAsyncQuestionReply(payload: [String: Any]) -> Bool {
+        guard (payload["role"] as? String)?.lowercased() == "user",
+              let text = codexResponseMessageText(payload: payload),
+              let open = text.range(of: "<send_user_message_question_reply>"),
+              let close = text.range(
+                  of: "</send_user_message_question_reply>",
+                  range: open.upperBound..<text.endIndex
+              ),
+              let data = String(text[open.upperBound..<close.lowerBound]).data(using: .utf8),
+              let replies = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return false
+        }
+        return replies.contains { reply in
+            guard let itemId = (reply["questionItemId"] as? String)?.data(using: .utf8),
+                  let parts = try? JSONSerialization.jsonObject(with: itemId) as? [Any] else {
+                return false
+            }
+            return parts.first as? String == asyncQuestionToolName
+        }
+    }
+
+    /// Codex has no hook or log record for "the turn ended on a question";
+    /// the turn's final Stop carries it. Builds the question card request for
+    /// that Stop, using the same AskUserQuestion shape as Codex question
+    /// tools. Returns nil for a Stop that does not end on a question.
+    static func turnEndQuestion(for stop: AgentEvent) -> AgentEvent? {
+        guard stop.eventType == .stop,
+              stop.reason != "interrupted",
+              stop.isLikelyCodexQuestionPrompt,
+              let sessionId = stop.sessionId, !sessionId.isEmpty,
+              let text = nonEmptyString(stop.message ?? stop.lastAssistantMessage) else {
+            return nil
+        }
+        // A final answer often explains work before asking; the card shows
+        // the asking paragraph.
+        let question = text
+            .components(separatedBy: "\n\n")
+            .compactMap { nonEmptyString($0) }
+            .last ?? text
+        let turnKey = stop.taskId ?? String(Int(stop.receivedAt.timeIntervalSince1970 * 1000))
+        return AgentEvent(
+            hookEventName: HookEventType.permissionRequest.rawValue,
+            sessionId: sessionId,
+            cwd: stop.cwd,
+            transcriptPath: stop.transcriptPath,
+            toolName: "AskUserQuestion",
+            toolInput: codableMap(codexQuestionToolInput(message: question)),
+            toolUseId: "codex-turn-question-\(sessionId)-\(turnKey)",
+            message: question,
+            source: stop.source,
+            terminalPid: stop.terminalPid,
+            shellPid: stop.shellPid
+        )
     }
 
     private static func codexQuestionToolInput(message: String) -> [String: Any] {
@@ -921,48 +971,16 @@ enum CodexEventMapper {
         return nil
     }
 
-    private static func codexTokenCountMessage(payload: [String: Any]) -> String {
-        if let limits = payload["rate_limits"] as? [String: Any] {
-            var parts: [String] = []
-            if let primary = limits["primary"] as? [String: Any],
-               let percent = primary["used_percent"] {
-                parts.append("primary \(percent)%")
-            }
-            if let secondary = limits["secondary"] as? [String: Any],
-               let percent = secondary["used_percent"] {
-                parts.append("secondary \(percent)%")
-            }
-            if !parts.isEmpty {
-                return "Token usage: " + parts.joined(separator: ", ")
-            }
-        }
-
+    private static func codexExtractTokenCounts(payload: [String: Any]) -> (input: Int?, output: Int?, cacheRead: Int?) {
         guard let info = payload["info"] as? [String: Any],
               let total = info["total_token_usage"] as? [String: Any] else {
-            return "Codex token usage updated"
+            return (nil, nil, nil)
         }
-
-        var parts: [String] = []
-        if let totalTokens = integerValue(total["total_tokens"]) {
-            parts.append("total \(formattedTokenCount(totalTokens))")
-        }
-        if let inputTokens = integerValue(total["input_tokens"]) {
-            var inputPart = "input \(formattedTokenCount(inputTokens))"
-            if let cachedInput = integerValue(total["cached_input_tokens"]), cachedInput > 0 {
-                inputPart += " (+ \(formattedTokenCount(cachedInput)) cached)"
-            }
-            parts.append(inputPart)
-        }
-        if let outputTokens = integerValue(total["output_tokens"]) {
-            var outputPart = "output \(formattedTokenCount(outputTokens))"
-            if let reasoningTokens = integerValue(total["reasoning_output_tokens"]), reasoningTokens > 0 {
-                outputPart += " (reasoning \(formattedTokenCount(reasoningTokens)))"
-            }
-            parts.append(outputPart)
-        }
-
-        guard !parts.isEmpty else { return "Codex token usage updated" }
-        return "Token usage: " + parts.joined(separator: ", ")
+        return (
+            integerValue(total["input_tokens"]),
+            integerValue(total["output_tokens"]),
+            integerValue(total["cached_input_tokens"])
+        )
     }
 
     private static func codexResponseMessageText(payload: [String: Any]) -> String? {
@@ -1025,34 +1043,6 @@ enum CodexEventMapper {
         return nil
     }
 
-    private static func mapItemCompletedEvent(
-        payload: [String: Any],
-        sessionId: String,
-        cwd: String?,
-        source: String
-    ) -> [AgentEvent] {
-        let taskId = payload["turn_id"] as? String
-        var subject: String?
-        if let item = payload["item"] as? [String: Any] {
-            if let text = item["text"] as? String {
-                subject = codexTaskSubject(from: text)
-            } else if let itemType = item["type"] as? String, !itemType.isEmpty {
-                subject = itemType
-            }
-        }
-
-        return [
-            AgentEvent(
-                hookEventName: HookEventType.taskCompleted.rawValue,
-                sessionId: sessionId,
-                cwd: cwd,
-                source: source,
-                taskId: taskId,
-                taskSubject: subject
-            ),
-        ]
-    }
-
     private static func codexTaskSubject(from text: String?) -> String? {
         guard let text else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1064,12 +1054,5 @@ enum CodexEventMapper {
         guard let string = value as? String else { return nil }
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private static func formattedTokenCount(_ value: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "en_US")
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 }

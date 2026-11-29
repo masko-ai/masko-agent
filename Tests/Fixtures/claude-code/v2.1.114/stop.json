@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "Stop",
+  "cwd": "/Users/test/projects/masko",
+  "terminal_pid": 6816,
+  "session_id": "ec34532f-20cb-4c29-a48c-00930e3da31a",
+  "stop_hook_active": false,
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/ec34532f-20cb-4c29-a48c-00930e3da31a.jsonl",
+  "shell_pid": 25014,
+  "last_assistant_message": "Done. Committed the fix and pushed the branch.",
+  "permission_mode": "auto"
+}

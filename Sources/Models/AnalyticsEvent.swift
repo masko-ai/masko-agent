@@ -1,0 +1,101 @@
+import Foundation
+
+/// Typed event names sent to PostHog. The raw string is the event name as it
+/// appears in PostHog. All desktop events are prefixed `desktop_` so they can
+/// be filtered apart from the web app events that share the same project.
+enum AnalyticsEvent: String {
+    // Lifecycle
+    case appLaunched          = "desktop_app_launched"
+    case appBackgrounded      = "desktop_app_backgrounded"
+    /// `app_will_terminate` (with source) in the action property. Named
+    /// after the old main window, which also sent its closes here.
+    case dashboardWindowEvent = "desktop_dashboard_window_event"
+    case usageHeartbeat       = "desktop_usage_heartbeat"
+    case uncleanPreviousExit  = "desktop_unclean_previous_exit"
+    case postHogCrashTestRequested = "desktop_posthog_crash_test_requested"
+    /// Once per active calendar day - trustworthy DAU/WAU/retention for a
+    /// resident menu-bar app that otherwise only signals on cold launch.
+    case dailyActive          = "desktop_daily_active"
+    /// Once per UTC day when Masko performs meaningful product work, such as
+    /// receiving an agent event or presenting a permission request.
+    case dailyProductActive   = "desktop_daily_product_active"
+    /// Once per UTC day when the person directly interacts with Masko.
+    case dailyHumanActive     = "desktop_daily_human_active"
+    /// Throttled pulse that a real agent hook reached the app (the product's
+    /// live heartbeat - "connected AND firing", not just installed).
+    case agentEvent           = "desktop_agent_event"
+
+    // Hook + integration
+    case hookReinstallAttempted = "desktop_hook_reinstall_attempted"
+    case ideExtensionStatusRefreshed = "desktop_ide_extension_status_refreshed"
+    case operationalError     = "desktop_operational_error"
+
+    // Navigation
+    /// A control brought an agent's terminal to the front:
+    /// surface, target, result and agent.
+    case jumpedToAgent        = "desktop_jumped_to_agent"
+    case notificationOpened   = "desktop_notification_opened"
+    case notificationActionClicked = "desktop_notification_action_clicked"
+    case radialMenuOpened     = "desktop_radial_menu_opened"
+    case radialMenuActionSelected = "desktop_radial_menu_action_selected"
+    case radialMenuDismissed  = "desktop_radial_menu_dismissed"
+    case overlayContextMenuOpened = "desktop_overlay_context_menu_opened"
+    case overlayContextMenuDismissed = "desktop_overlay_context_menu_dismissed"
+    case overlayContextActionClicked = "desktop_overlay_context_action_clicked"
+    case sessionSwitcherConfirmed = "desktop_session_switcher_confirmed"
+    case appLifecycleChanged  = "desktop_app_lifecycle_changed"
+
+    // Account and mascot library
+    case mascotRemoved             = "desktop_mascot_removed"
+    case signedIn                  = "desktop_signed_in"
+    case mascotAddedFromLink       = "desktop_mascot_added_from_link"
+
+    // Mascot usage
+    case mascotActivated      = "desktop_mascot_activated"
+    case mascotInstalled      = "desktop_mascot_installed"
+    case mascotChanged        = "desktop_mascot_changed"
+    case mascotInteractionRollup = "desktop_mascot_interaction_rollup"
+    /// Windowed rollup of time where the mascot overlay is active with a
+    /// known mascot. This is the source of truth for visible mascot duration.
+    case mascotVisibleRollup  = "desktop_mascot_visible_rollup"
+    /// Windowed rollup of behaviors requested of the mascot, by source
+    /// (which agent / app / environment) and family. The demand side.
+    case mascotRequested      = "desktop_mascot_requested"
+    /// A request whose performance did not play as asked: `fallback` (another
+    /// request played) or `unsupported` (nothing could) in delivery_outcome,
+    /// once per request and outcome. A delivered performance sends nothing.
+    case mascotPerformanceResolved = "desktop_mascot_performance_resolved"
+    /// A resolved performance whose graph media could not become displayable.
+    case mascotPlaybackFailed = "desktop_mascot_playback_failed"
+    /// Windowed rollup of animations the mascot actually played, per mascot,
+    /// with per-loop and per-transition counts. The played side. The gap
+    /// between requested and reacted is the "broken for this user" signal.
+    case mascotReacted        = "desktop_mascot_reacted"
+    /// Windowed rollup of animations that should have played but did not
+    /// (missing video, or a stalled transition that snapped). Health signal.
+    case mascotAnimationFailed = "desktop_mascot_animation_failed"
+
+    // Permission flow
+    case permissionShown      = "desktop_permission_shown"
+    case permissionApproved   = "desktop_permission_approved"
+    case permissionDenied     = "desktop_permission_denied"
+    case permissionTimeout    = "desktop_permission_timeout"
+    /// A request that left without an answer: dismissed, removed or
+    /// native_prompt in the reason property.
+    case permissionDismissed  = "desktop_permission_dismissed"
+
+    // Sparkle
+    case updateAvailable      = "desktop_update_available"
+    case updateInstalled      = "desktop_update_installed"
+    case updateBannerClicked  = "desktop_update_banner_clicked"
+    case updateInstallStarted = "desktop_update_install_started"
+
+    // Pause, Resume, Hide and Show: paused, resumed, hidden or shown in the
+    // action property, with source; hidden and shown carry was_snoozed.
+    case mascotPauseChanged   = "desktop_mascot_pause_changed"
+    /// The menu bar's Mute: `muted`.
+    case soundMuteChanged     = "desktop_sound_mute_changed"
+    /// The menu bar's Open at login: `enabled` (what macOS reports after
+    /// the change) and `requested`.
+    case loginItemChanged     = "desktop_login_item_changed"
+}

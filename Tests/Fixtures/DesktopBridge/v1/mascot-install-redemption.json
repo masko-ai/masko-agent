@@ -1,0 +1,71 @@
+{
+  "authorization": {
+    "id": "77777777-7777-4777-8777-777777777777",
+    "resource_kind": "mascot",
+    "resource_id": "b4a10466-5a14-4a72-a4f9-37e7b61dce17",
+    "resource_version": "2",
+    "action": "install",
+    "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expires_at": "2026-08-02T12:05:00.000Z"
+  },
+  "delivery": {
+    "kind": "mascot",
+    "config": {
+      "resource_kind": "mascot",
+      "resource_id": "b4a10466-5a14-4a72-a4f9-37e7b61dce17",
+      "resource_version_number": 2,
+      "runtime_build_id": "b6650820-b4af-4191-a175-7bad48c60a58",
+      "runtime_content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source_listing_id": "11111111-1111-4111-8111-111111111111",
+      "name": "Custom Orbit",
+      "access_reason": "owner",
+      "delivery": {
+        "deliverySchemaVersion": 1,
+        "target": "macos",
+        "mode": "selected",
+        "runtimeGraph": {
+          "runtimeGraphSchemaVersion": 1,
+          "target": "macos",
+          "version": "2.1",
+          "name": "Custom Orbit",
+          "initialNode": "idle",
+          "autoPlay": true,
+          "nodes": [
+            {
+              "id": "idle",
+              "name": "Idle",
+              "transparentThumbnailUrl": "https://signed.masko.ai/orbit.png"
+            }
+          ],
+          "edges": [
+            {
+              "id": "idle-loop",
+              "source": "idle",
+              "target": "idle",
+              "isLoop": true,
+              "duration": 1.5,
+              "videos": {
+                "hevc": "https://signed.masko.ai/orbit.mov"
+              },
+              "priority": 10
+            }
+          ]
+        },
+        "release": {
+          "resourceKind": "mascot",
+          "resourceId": "b4a10466-5a14-4a72-a4f9-37e7b61dce17",
+          "resourceVersionNumber": 2,
+          "runtimeBuildId": "b6650820-b4af-4191-a175-7bad48c60a58",
+          "runtimeContentHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sourceListingId": "11111111-1111-4111-8111-111111111111",
+          "updatedAt": "2026-08-02T12:00:00.000Z"
+        },
+        "deliveryAccess": {
+          "urlMode": "signed",
+          "signedUrlExpiresAt": "2026-08-02T13:00:00.000Z",
+          "lastFetchedAt": "2026-08-02T12:00:00.000Z"
+        }
+      }
+    }
+  }
+}

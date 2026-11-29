@@ -1,0 +1,122 @@
+{
+  "version": "1.0",
+  "name": "test-canvas",
+  "initialNode": "idle",
+  "autoPlay": false,
+  "nodes": [
+    { "id": "idle", "name": "Idle", "transparentThumbnailUrl": null },
+    { "id": "envelope-wiggle", "name": "Envelope Wiggle", "transparentThumbnailUrl": null },
+    { "id": "meeting-bell", "name": "Meeting Bell", "transparentThumbnailUrl": null },
+    { "id": "working", "name": "Working", "transparentThumbnailUrl": null }
+  ],
+  "edges": [
+    {
+      "id": "idle-to-envelope",
+      "source": "idle",
+      "target": "envelope-wiggle",
+      "isLoop": false,
+      "duration": 0.5,
+      "conditionGroups": [
+        [
+          { "op": "==", "input": "gmail::hasUnread", "value": true }
+        ]
+      ],
+      "videos": { "webm": null, "hevc": null },
+      "priority": 10,
+      "speed": null,
+      "sound": null,
+      "movement": null
+    },
+    {
+      "id": "idle-to-meeting",
+      "source": "idle",
+      "target": "meeting-bell",
+      "isLoop": false,
+      "duration": 0.5,
+      "conditionGroups": [
+        [
+          { "op": "==", "input": "calendar::hasPending", "value": true }
+        ]
+      ],
+      "videos": { "webm": null, "hevc": null },
+      "priority": 20,
+      "speed": null,
+      "sound": null,
+      "movement": null
+    },
+    {
+      "id": "envelope-back-to-idle",
+      "source": "envelope-wiggle",
+      "target": "idle",
+      "isLoop": false,
+      "duration": 0.5,
+      "conditionGroups": [
+        [
+          { "op": "==", "input": "gmail::hasUnread", "value": false }
+        ]
+      ],
+      "videos": { "webm": null, "hevc": null },
+      "priority": 10,
+      "speed": null,
+      "sound": null,
+      "movement": null
+    },
+    {
+      "id": "meeting-back-to-idle",
+      "source": "meeting-bell",
+      "target": "idle",
+      "isLoop": false,
+      "duration": 0.5,
+      "conditionGroups": [
+        [
+          { "op": "==", "input": "calendar::hasPending", "value": false }
+        ]
+      ],
+      "videos": { "webm": null, "hevc": null },
+      "priority": 10,
+      "speed": null,
+      "sound": null,
+      "movement": null
+    },
+    {
+      "id": "idle-to-working",
+      "source": "idle",
+      "target": "working",
+      "isLoop": false,
+      "duration": 0.5,
+      "conditionGroups": [
+        [
+          { "op": "==", "input": "behavior::working", "value": true }
+        ]
+      ],
+      "videos": { "webm": null, "hevc": null },
+      "priority": 30,
+      "speed": null,
+      "sound": null,
+      "movement": null
+    },
+    {
+      "id": "working-back-to-idle",
+      "source": "working",
+      "target": "idle",
+      "isLoop": false,
+      "duration": 0.5,
+      "conditionGroups": [
+        [
+          { "op": "==", "input": "behavior::working", "value": false }
+        ]
+      ],
+      "videos": { "webm": null, "hevc": null },
+      "priority": 10,
+      "speed": null,
+      "sound": null,
+      "movement": null
+    }
+  ],
+  "inputs": [
+    { "name": "gmail::hasUnread", "type": "boolean", "default": false },
+    { "name": "calendar::hasPending", "type": "boolean", "default": false },
+    { "name": "behavior::working", "type": "boolean", "default": false }
+  ],
+  "physics": null
+}

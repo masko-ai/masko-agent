@@ -1,37 +1,80 @@
 import SwiftUI
 import AppKit
 
-/// A drag handle in the bottom-right corner for resizing the mascot overlay.
-/// Uses NSView mouse tracking with screen coordinates to avoid jitter during resize.
-struct ResizeHandle: NSViewRepresentable {
-    let currentSize: Int
-    let onDrag: (Int) -> Void
-    let onDragEnd: (Int) -> Void
+enum OverlaySize: Int, CaseIterable {
+    case small = 100
+    case medium = 150
+    case large = 200
+    case extraLarge = 300
+    case huge = 500
 
+    static let minimumCustomPixels = 50
+    static let maximumCustomPixels = 720
+    static let resizeHandleHitTestPixels: CGFloat = 44
+
+    /// The size's name in analytics properties.
+    var analyticsName: String {
+        switch self {
+        case .small: "small"
+        case .medium: "medium"
+        case .large: "large"
+        case .extraLarge: "extra_large"
+        case .huge: "huge"
+        }
+    }
+}
+
+enum MascotResizeDrag {
+    static func pixels(
+        startSize: Int,
+        startPoint: NSPoint,
+        currentPoint: NSPoint
+    ) -> Int {
+        let deltaX = currentPoint.x - startPoint.x
+        // In macOS screen coordinates, Y increases upward. Dragging down
+        // therefore produces a positive resize delta.
+        let deltaY = -(currentPoint.y - startPoint.y)
+        let delta = max(deltaX, deltaY)
+        return max(
+            OverlaySize.minimumCustomPixels,
+            min(OverlaySize.maximumCustomPixels, startSize + Int(delta))
+        )
+    }
+}
+
+/// The grip drawn in the mascot's bottom-right corner while resize mode is
+/// on: a dark triangle with rounded corners and a thin white edge, so it
+/// reads on any wallpaper.
+///
+/// ``OverlayPanel`` owns the drag at the panel boundary. This view exists so
+/// the corner is not part of the window's drag region: the mascot panel is
+/// movable by its background, and without a view here that says
+/// `mouseDownCanMoveWindow == false`, macOS moves the whole window before
+/// the panel ever sees the click.
+struct ResizeHandle: NSViewRepresentable {
     func makeNSView(context: Context) -> ResizeHandleNSView {
-        let view = ResizeHandleNSView()
-        view.currentSize = currentSize
-        view.onDrag = onDrag
-        view.onDragEnd = onDragEnd
-        return view
+        ResizeHandleNSView()
     }
 
-    func updateNSView(_ nsView: ResizeHandleNSView, context: Context) {
-        nsView.currentSize = currentSize
-        nsView.onDrag = onDrag
-        nsView.onDragEnd = onDragEnd
+    func updateNSView(_ nsView: ResizeHandleNSView, context: Context) {}
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: ResizeHandleNSView,
+        context: Context
+    ) -> CGSize? {
+        CGSize(
+            width: OverlaySize.resizeHandleHitTestPixels,
+            height: OverlaySize.resizeHandleHitTestPixels
+        )
     }
 }
 
 final class ResizeHandleNSView: NSView {
-    var currentSize: Int = 150
-    var onDrag: ((Int) -> Void)?
-    var onDragEnd: ((Int) -> Void)?
-
-    private var dragStartPoint: NSPoint = .zero
-    private var dragStartSize: Int = 0
-
+    /// The dial's chip fill (AppRadialMenuView).
+    private static let fillColor = NSColor(red: 0.086, green: 0.078, blue: 0.063, alpha: 1)
     private var trackingArea: NSTrackingArea?
+    private var showsResizeCursor = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -41,12 +84,18 @@ final class ResizeHandleNSView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // Prevent the window from dragging when clicking the handle
     override var mouseDownCanMoveWindow: Bool { false }
+    override var isOpaque: Bool { false }
+
+    // OverlayPanel handles the press before AppKit dispatches it; never let
+    // a stray event travel up to the window either.
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingArea { removeTrackingArea(existing) }
+        if let trackingArea { removeTrackingArea(trackingArea) }
         let area = NSTrackingArea(
             rect: bounds,
             options: [.mouseEnteredAndExited, .activeAlways],
@@ -57,64 +106,53 @@ final class ResizeHandleNSView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        NSCursor.openHand.push()
+        guard !showsResizeCursor else { return }
+        showsResizeCursor = true
+        Self.resizeCursor.push()
     }
 
     override func mouseExited(with event: NSEvent) {
+        popResizeCursor()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { popResizeCursor() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func popResizeCursor() {
+        guard showsResizeCursor else { return }
+        showsResizeCursor = false
         NSCursor.pop()
     }
 
+    private static var resizeCursor: NSCursor {
+        if #available(macOS 15.0, *) {
+            return NSCursor.frameResize(position: .bottomRight, directions: .all)
+        }
+        return NSCursor.crosshair
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // A solid triangle filling the corner, its corners rounded. AppKit's
+        // origin is bottom-left, so the right angle sits at (maxX, minY).
+        let inset: CGFloat = 7
+        let side: CGFloat = 22
+        let radius: CGFloat = 4
+        let corner = CGPoint(x: bounds.maxX - inset, y: bounds.minY + inset)
+        let top = CGPoint(x: corner.x, y: corner.y + side)
+        let left = CGPoint(x: corner.x - side, y: corner.y)
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: corner.x, y: corner.y + side / 2))
+        path.appendArc(from: corner, to: left, radius: radius)
+        path.appendArc(from: left, to: top, radius: radius)
+        path.appendArc(from: top, to: corner, radius: radius)
+        path.close()
 
-        // Draw 3 diagonal grip lines — orange with white outline for visibility on any background
-        let inset: CGFloat = 4
-        let spacing: CGFloat = 5
-        let orange = NSColor(srgbRed: 249/255, green: 93/255, blue: 2/255, alpha: 1.0)
-
-        // White outline pass
-        ctx.setStrokeColor(NSColor.white.cgColor)
-        ctx.setLineWidth(4)
-        ctx.setLineCap(.round)
-        for i in 0..<3 {
-            let offset = CGFloat(i) * spacing
-            ctx.move(to: CGPoint(x: bounds.maxX - inset - offset, y: bounds.minY + inset))
-            ctx.addLine(to: CGPoint(x: bounds.maxX - inset, y: bounds.minY + inset + offset))
-        }
-        ctx.strokePath()
-
-        // Orange fill pass
-        ctx.setStrokeColor(orange.cgColor)
-        ctx.setLineWidth(2)
-        ctx.setLineCap(.round)
-        for i in 0..<3 {
-            let offset = CGFloat(i) * spacing
-            ctx.move(to: CGPoint(x: bounds.maxX - inset - offset, y: bounds.minY + inset))
-            ctx.addLine(to: CGPoint(x: bounds.maxX - inset, y: bounds.minY + inset + offset))
-        }
-        ctx.strokePath()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        dragStartPoint = NSEvent.mouseLocation
-        dragStartSize = currentSize
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let current = NSEvent.mouseLocation
-        let deltaX = current.x - dragStartPoint.x
-        // In macOS screen coords, Y increases upward — dragging down = negative deltaY
-        let deltaY = -(current.y - dragStartPoint.y)
-        // Use the larger of horizontal/vertical delta for intuitive diagonal drag
-        let delta = max(deltaX, deltaY)
-        let newSize = max(50, min(500, dragStartSize + Int(delta)))
-        currentSize = newSize
-        onDrag?(newSize)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        onDragEnd?(currentSize)
+        Self.fillColor.setFill()
+        path.fill()
+        NSColor.white.withAlphaComponent(0.85).setStroke()
+        path.lineWidth = 1.5
+        path.stroke()
     }
 }
-
-

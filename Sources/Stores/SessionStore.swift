@@ -17,6 +17,14 @@ struct AgentSession: Identifiable, Codable {
     var terminalBundleId: String?
     var shellPid: Int?
     var transcriptPath: String?
+    /// The Claude desktop app's id for this conversation (`local_…`): clicking
+    /// the session opens it. Nil for agents outside the Claude app.
+    var hostSessionId: String?
+    /// The conversation's title, as the agent shows it. Nil when unknown.
+    var title: String?
+    /// What the running turn does right now, for the mascot. Memory only: it
+    /// is not in `CodingKeys`.
+    var activityDetail: AgentSessionActivity.Detail = .other
 
     var isCompacting: Bool { phase == .compacting }
 
@@ -62,9 +70,9 @@ struct AgentSession: Identifiable, Codable {
     }
 
     enum Phase: String, Codable {
-        case idle       // After Stop or SessionStart — waiting for user input
-        case running    // After UserPromptSubmit or tool use — agent is working
-        case compacting // After PreCompact — context compaction in progress
+        case idle       // After Stop or SessionStart, waiting for user input
+        case running    // After UserPromptSubmit or tool use, agent is working
+        case compacting // After PreCompact, context compaction in progress
     }
 
     enum CodingKeys: String, CodingKey {
@@ -82,6 +90,8 @@ struct AgentSession: Identifiable, Codable {
         case terminalPid
         case shellPid
         case transcriptPath
+        case hostSessionId
+        case title
     }
 
     init(from decoder: Decoder) throws {
@@ -110,6 +120,8 @@ struct AgentSession: Identifiable, Codable {
         terminalPid = try container.decodeIfPresent(Int.self, forKey: .terminalPid)
         shellPid = try container.decodeIfPresent(Int.self, forKey: .shellPid)
         transcriptPath = try container.decodeIfPresent(String.self, forKey: .transcriptPath)
+        hostSessionId = try container.decodeIfPresent(String.self, forKey: .hostSessionId)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
     }
 }
 
@@ -117,252 +129,81 @@ struct AgentSession: Identifiable, Codable {
 final class SessionStore {
     private(set) var sessions: [AgentSession] = []
     private static let filename = "sessions.json"
-    static let assistantProcessMatchers: [[String]] = [
-        ["-x", "claude"],
-        ["-x", "codex"],
-        ["-x", "Codex"],
-        ["-f", "codex_cli_rs"],
-        // Codex desktop runs as an app bundle process (not "Codex Desktop").
-        ["-f", "Codex.app"],
-        // Keep legacy matcher for compatibility with older process naming.
-        ["-f", "Codex Desktop"],
-    ]
-    private var reconcileTimer: Timer?
-    private var interruptWatcherTimer: Timer?
     /// Track active subagent IDs per session to prevent double-counting
     private var activeSubagentIds: [String: Set<String>] = [:]
 
-    /// Called when interrupt detection flips a running session to idle.
-    /// Wire this to refresh overlay inputs.
+    /// Called when session phase changes and overlay inputs should refresh.
     var onPhasesChanged: (() -> Void)?
+
+    /// Source-scoped Agent App observers. The single legacy callback remains
+    /// reserved for the hotkey coordinator.
+    private var phaseObservers: [UUID: () -> Void] = [:]
 
     init() {
         sessions = LocalStorage.load([AgentSession].self, from: Self.filename) ?? []
-        // On launch, no session can be mid-compact - reset any stale compacting phase
+        normalizeLoadedSessions()
+    }
+
+    func reloadFromStorage(userId: String? = nil) {
+        sessions = LocalStorage.load([AgentSession].self, from: Self.filename, userId: userId) ?? []
+        normalizeLoadedSessions()
+        // Reload replaces the whole authoritative set, even when no stale
+        // running phase needed normalization. Apps must clear requests owned
+        // by sessions from the previous account.
+        notifyPhasesChanged()
+    }
+
+    private func normalizeLoadedSessions() {
         var needsPersist = false
+        let beforeCount = sessions.count
+        sessions.removeAll { $0.id.hasPrefix("doctor-test-") }
+        if sessions.count != beforeCount {
+            needsPersist = true
+        }
+
+        // On launch, no session can be mid-compact - reset any stale compacting phase
         for i in sessions.indices where sessions[i].phase == .compacting {
             sessions[i].phase = .idle
             needsPersist = true
         }
-        if needsPersist { persist() }
-        reconcileIfNeeded()
-        startReconcileTimer()
-        startInterruptWatcher()
-    }
 
-    /// Safety net: check every 2 minutes if assistant processes are still alive.
-    /// Catches the edge case where SessionEnd hook was never delivered (crash, SIGKILL).
-    private func startReconcileTimer() {
-        reconcileTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.reconcileIfNeeded()
+        // A `.running` phase cannot survive a restart as truth: the agent that
+        // was working is no longer driving this process. Reset stale running
+        // sessions to `.idle` so a crash mid-turn does not leave the mascot
+        // pinned "working" forever. A genuinely still-active session is
+        // re-promoted within one poll by the transcript monitor (or the next
+        // hook), so this is safe and self-correcting.
+        for i in sessions.indices where sessions[i].phase == .running {
+            sessions[i].phase = .idle
+            sessions[i].activeSubagentCount = 0
+            activeSubagentIds.removeValue(forKey: sessions[i].id)
+            needsPersist = true
+        }
+        // Name the Claude app conversations restored without a title.
+        for i in sessions.indices
+        where sessions[i].status == .active && sessions[i].agentSource == .claudeCode && sessions[i].title == nil {
+            if sessions[i].hostSessionId == nil {
+                sessions[i].hostSessionId = ClaudeDesktopSession.hostSessionId(forCliSessionId: sessions[i].id)
+            }
+            if let host = sessions[i].hostSessionId, let title = ClaudeDesktopSession.title(hostSessionId: host) {
+                sessions[i].title = title
+                needsPersist = true
             }
         }
-    }
-
-    /// Check every 3 seconds if any running sessions were interrupted.
-    /// Claude Code does not fire a hook on user interrupt, but it does write
-    /// `[Request interrupted by user]` to the transcript JSONL file.
-    private func startInterruptWatcher() {
-        interruptWatcherTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.checkForInterrupts()
-            }
-        }
-    }
-
-    /// Read the tail of each running session's transcript to detect interrupts.
-    private func checkForInterrupts() {
-        // Collect data needed for background I/O
-        let candidates: [(index: Int, id: String, path: String, lastEventAt: Date?)] = sessions.indices.compactMap {
-            guard sessions[$0].status == .active,
-                  sessions[$0].phase == .running,
-                  let path = sessions[$0].transcriptPath else { return nil }
-            return ($0, sessions[$0].id, path, sessions[$0].lastEventAt)
-        }
-        guard !candidates.isEmpty else { return }
-
-        // File I/O on background queue to avoid blocking main thread
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let interrupted = candidates.filter {
-                Self.transcriptIndicatesInterrupt(path: $0.path, since: $0.lastEventAt)
-            }
-            guard !interrupted.isEmpty else { return }
-
-            DispatchQueue.main.async {
-                guard let self else { return }
-                var changed = false
-                for candidate in interrupted {
-                    // Re-verify index is still valid and session hasn't changed
-                    guard candidate.index < self.sessions.count,
-                          self.sessions[candidate.index].id == candidate.id,
-                          self.sessions[candidate.index].phase == .running else { continue }
-                    self.sessions[candidate.index].phase = .idle
-                    changed = true
-                    print("[masko-desktop] Interrupt detected for session \(candidate.id) via transcript")
-                }
-                if changed {
-                    self.persist()
-                    self.onPhasesChanged?()
-                }
-            }
-        }
-    }
-
-    /// Read the last ~4KB of a transcript JSONL file and check if the most recent
-    /// non-progress entry is `[Request interrupted by user]`.
-    private static func transcriptIndicatesInterrupt(path: String, since lastEventAt: Date?) -> Bool {
-        let url = URL(fileURLWithPath: path)
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { handle.closeFile() }
-
-        let fileSize = handle.seekToEndOfFile()
-        guard fileSize > 0 else { return false }
-        let readSize = min(UInt64(4096), fileSize)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
-
-        guard let text = String(data: data, encoding: .utf8) else { return false }
-        let lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
-
-        // Walk backwards to find the last meaningful entry (skip "progress" lines)
-        for line in lines.reversed() {
-            guard let lineData = line.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { continue }
-
-            let type = obj["type"] as? String ?? ""
-            if type == "progress" || type == "file-history-snapshot" || type == "summary" { continue }
-
-            // Check timestamp — only act on entries newer than our last hook event
-            if let timestamp = obj["timestamp"] as? String, let lastEventAt {
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                var entryDate = formatter.date(from: timestamp)
-                if entryDate == nil {
-                    // Retry without fractional seconds
-                    formatter.formatOptions = [.withInternetDateTime]
-                    entryDate = formatter.date(from: timestamp)
-                }
-                if let entryDate, entryDate <= lastEventAt {
-                    return false // This entry is older than our last event — stale
-                }
-                // If timestamp still can't be parsed, treat as stale to avoid false positives
-                if entryDate == nil {
-                    return false
-                }
-            }
-
-            // Check if this is an interrupt entry
-            if type == "user",
-               let message = obj["message"] as? [String: Any],
-               let content = message["content"] as? [[String: Any]],
-               let firstItem = content.first,
-               let text = firstItem["text"] as? String,
-               text.contains("[Request interrupted by user]"),
-               !text.contains("for tool use") {
-                return true
-            }
-
-            // Found a non-progress, non-interrupt entry — session is not interrupted
-            return false
-        }
-        return false
-    }
-
-    /// Invalidate all timers — called on app termination
-    func stopTimers() {
-        reconcileTimer?.invalidate()
-        reconcileTimer = nil
-        interruptWatcherTimer?.invalidate()
-        interruptWatcherTimer = nil
-    }
-
-    deinit {
-        reconcileTimer?.invalidate()
-        interruptWatcherTimer?.invalidate()
-    }
-
-    // MARK: - Crash Recovery
-
-    /// Check for crashed assistant processes and mark orphaned sessions as ended.
-    /// Called on init and when the app comes to foreground.
-    func reconcileIfNeeded() {
-        guard !activeSessions.isEmpty else { return }
-
-        // Run process checks on a background thread to avoid blocking the UI
-        checkForAssistantProcesses { [weak self] hasAssistantProcess in
-            DispatchQueue.main.async {
-                self?.applyReconciliation(hasAssistantProcess: hasAssistantProcess)
-            }
-        }
-    }
-
-    private func applyReconciliation(hasAssistantProcess: Bool) {
-        guard !activeSessions.isEmpty else { return }
-
-        var changed = false
-
-        // 1. If no assistant process at all, end everything
-        if !hasAssistantProcess {
-            for i in sessions.indices where sessions[i].status == .active {
-                sessions[i].status = .ended
-                sessions[i].phase = .idle
-                sessions[i].activeSubagentCount = 0
-                changed = true
-            }
-        } else {
-            // 2. End individual sessions that are stale (no events in 1+ hour).
-            // A process exists for a different session - but these old ones are dead.
-            let staleThreshold: TimeInterval = 3600 // 1 hour
-            let now = Date()
-            for i in sessions.indices where sessions[i].status == .active {
-                if let lastEvent = sessions[i].lastEventAt,
-                   now.timeIntervalSince(lastEvent) > staleThreshold {
-                    // Check if transcript was recently modified before killing
-                    if let path = sessions[i].transcriptPath,
-                       let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-                       let modDate = attrs[.modificationDate] as? Date,
-                       now.timeIntervalSince(modDate) < 300 { // 5 min
-                        continue // transcript still active, skip
-                    }
-                    sessions[i].status = .ended
-                    sessions[i].phase = .idle
-                    sessions[i].activeSubagentCount = 0
-                    changed = true
-                }
-            }
-        }
-
-        if changed {
+        if needsPersist {
             persist()
-            onPhasesChanged?()
         }
     }
 
-    /// Check if any Claude or Codex process is running.
-    /// Runs on a background thread to avoid blocking the main/UI thread.
-    private func checkForAssistantProcesses(completion: @escaping (Bool) -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let hasAssistant = Self.assistantProcessMatchers.contains { matcher in
-                Self.isProcessRunning(arguments: matcher)
-            }
-            completion(hasAssistant)
-        }
+    func clearInMemorySessions() {
+        guard !sessions.isEmpty else { return }
+        sessions = []
+        activeSubagentIds.removeAll()
+        notifyPhasesChanged()
     }
 
-    private static func isProcessRunning(arguments: [String]) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0 // 0 = found matches
-        } catch {
-            return false
-        }
+    /// Compatibility no-op. Session reconciliation is owned by AgentSessionReconciler.
+    func stopTimers() {
     }
 
     // MARK: - Persistence
@@ -381,10 +222,6 @@ final class SessionStore {
         activeSessions.filter { $0.phase == .running }
     }
 
-    var idleSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .idle }
-    }
-
     var totalActiveSubagents: Int {
         activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
     }
@@ -393,53 +230,154 @@ final class SessionStore {
         activeSessions.filter { $0.phase == .compacting }.count
     }
 
+    func activity(for source: AgentSource) -> [AgentSessionActivity] {
+        activeSessions
+            .filter { $0.agentSource == source }
+            .map { session in
+                let phase: AgentSessionActivity.Phase
+                switch session.phase {
+                case .idle: phase = .idle
+                case .running: phase = .running
+                case .compacting: phase = .compacting
+                }
+                return AgentSessionActivity(
+                    sessionId: session.id,
+                    phase: phase,
+                    detail: phase == .running ? session.activityDetail : .other,
+                    title: session.title
+                )
+            }
+            .sorted { $0.sessionId < $1.sessionId }
+    }
+
+    @discardableResult
+    func observePhases(_ observer: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        phaseObservers[id] = observer
+        return id
+    }
+
+    func removePhaseObserver(_ id: UUID) {
+        phaseObservers.removeValue(forKey: id)
+    }
+
+    private func notifyPhasesChanged() {
+        onPhasesChanged?()
+        // Snapshot first because an App may unsubscribe during its callback.
+        for observer in Array(phaseObservers.values) {
+            observer()
+        }
+    }
+
+    /// Running sessions whose turn ended while Masko could not hear it.
+    @discardableResult
+    func idleSessions(ids: Set<String>) -> Bool {
+        guard !ids.isEmpty else { return false }
+        var changed = false
+        for i in sessions.indices where ids.contains(sessions[i].id) && sessions[i].phase == .running {
+            sessions[i].phase = .idle
+            sessions[i].activityDetail = .other
+            changed = true
+        }
+        if changed {
+            persist()
+            notifyPhasesChanged()
+        }
+        return changed
+    }
+
+    @discardableResult
+    func endSessions(ids: Set<String>) -> Bool {
+        guard !ids.isEmpty else { return false }
+        var changed = false
+        for i in sessions.indices where ids.contains(sessions[i].id) && sessions[i].status == .active {
+            sessions[i].status = .ended
+            sessions[i].phase = .idle
+            sessions[i].activeSubagentCount = 0
+            activeSubagentIds.removeValue(forKey: sessions[i].id)
+            changed = true
+        }
+        if changed {
+            persist()
+            notifyPhasesChanged()
+        }
+        return changed
+    }
+
     // MARK: - Event Recording
 
-    func recordEvent(_ event: AgentEvent) {
-        guard let sessionId = event.sessionId, !sessionId.isEmpty else { return }
+    /// The agent's own title wins; until it has one, the first message names
+    /// the session. The agent's title is read when the session starts, when a
+    /// message arrives and when a turn ends, not on every tool event.
+    private func refreshTitle(_ session: inout AgentSession, event: AgentSessionEvent) {
+        if session.hostSessionId == nil, session.agentSource == .claudeCode {
+            session.hostSessionId = ClaudeDesktopSession.hostSessionId(forCliSessionId: session.id)
+        }
+        if let sent = event.agentTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sent.isEmpty {
+            session.title = sent
+            return
+        }
+        if session.title == nil, let fromPrompt = AgentSessionTitles.title(fromPrompt: event.prompt) {
+            session.title = fromPrompt
+        }
+        let readsAgentTitle = event.prompt != nil || event.kind == .idle || event.kind == .started
+            || session.eventCount <= 1
+            || (session.title == nil && session.hostSessionId != nil)
+        guard readsAgentTitle,
+              let agentTitle = AgentSessionTitles.agentTitle(
+                  source: session.agentSource,
+                  sessionId: session.id,
+                  hostSessionId: session.hostSessionId
+              ) else { return }
+        session.title = agentTitle
+    }
+
+    func recordSessionEvent(_ event: AgentSessionEvent) {
+        let sessionId = event.sessionId
 
         if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
             sessions[index].eventCount += 1
-            sessions[index].lastEventAt = Date()
+            sessions[index].lastEventAt = event.occurredAt
             if let toolName = event.toolName {
                 sessions[index].lastToolName = toolName
             }
-            if let source = event.source, !source.isEmpty {
-                sessions[index].agentSource = AgentSource(rawSource: source)
+            if event.source != .unknown {
+                sessions[index].agentSource = event.source
             }
             if let path = event.transcriptPath, sessions[index].transcriptPath == nil {
                 sessions[index].transcriptPath = path
             }
-            if let pid = event.terminalPid, sessions[index].terminalPid == nil {
+            if let pid = event.terminalPid {
                 sessions[index].terminalPid = pid
                 sessions[index].terminalBundleId = Self.resolveBundleId(pid: pid)
             }
-            if let pid = event.shellPid, sessions[index].shellPid == nil {
+            if let pid = event.shellPid {
                 sessions[index].shellPid = pid
             }
+            if let host = event.hostSessionId {
+                sessions[index].hostSessionId = host
+            }
+            refreshTitle(&sessions[index], event: event)
 
             // Reactivate ended sessions when active-work events arrive
             // (handles app restart while Claude Code is mid-session)
             if sessions[index].status == .ended {
-                let reactivatingEvents: Set<HookEventType> = [
-                    .sessionStart, .userPromptSubmit, .preToolUse, .postToolUse,
-                    .permissionRequest, .preCompact, .subagentStart
-                ]
-                if let eventType = event.eventType, reactivatingEvents.contains(eventType) {
+                if Self.reactivatesEndedSession(event.kind) {
                     sessions[index].status = .active
-                    sessions[index].phase = (eventType == .preCompact) ? .compacting
-                        : (eventType == .sessionStart) ? .idle : .running
+                    sessions[index].phase = Self.phase(forReactivated: event.kind)
                     sessions[index].activeSubagentCount = 0
                 } else {
-                    // Truly stale event (e.g. Stop, SessionEnd) — count it but skip transitions
+                    // Truly stale event (e.g. idle/end) - count it but skip transitions.
                     persist()
                     return
                 }
             }
 
+            sessions[index].activityDetail = event.activityDetail
+
             // State machine transitions
-            switch event.eventType {
-            case .sessionStart:
+            switch event.kind {
+            case .started:
                 sessions[index].status = .active
                 sessions[index].phase = .idle
                 if let pid = event.terminalPid {
@@ -450,32 +388,24 @@ final class SessionStore {
                     sessions[index].shellPid = pid
                 }
 
-            case .userPromptSubmit:
+            case .running:
                 sessions[index].phase = .running
 
-            case .preToolUse, .postToolUse, .postToolUseFailure, .permissionRequest:
-                // Tool activity confirms agent is working
-                sessions[index].phase = .running
-
-            case .preCompact:
+            case .compacting:
                 sessions[index].phase = .compacting
 
-            case .postCompact:
-                sessions[index].phase = .running
-
-            case .stop, .stopFailure:
+            case .idle:
                 sessions[index].phase = .idle
 
-            case .sessionEnd:
+            case .ended:
                 sessions[index].status = .ended
                 sessions[index].phase = .idle
                 sessions[index].activeSubagentCount = 0
                 activeSubagentIds.removeValue(forKey: sessionId)
-                onPhasesChanged?()
 
-            case .subagentStart:
+            case let .subagentStarted(agentId):
                 sessions[index].phase = .running
-                if let agentId = event.agentId {
+                if let agentId {
                     var ids = activeSubagentIds[sessionId] ?? []
                     ids.insert(agentId)
                     activeSubagentIds[sessionId] = ids
@@ -484,31 +414,29 @@ final class SessionStore {
                     sessions[index].activeSubagentCount += 1
                 }
 
-            case .subagentStop:
-                sessions[index].phase = .running
-                if let agentId = event.agentId {
+            case let .subagentStopped(agentId):
+                if let agentId {
                     activeSubagentIds[sessionId]?.remove(agentId)
                     sessions[index].activeSubagentCount = activeSubagentIds[sessionId]?.count ?? 0
                 } else {
                     sessions[index].activeSubagentCount = max(0, sessions[index].activeSubagentCount - 1)
                 }
-
-            default:
-                break
+                sessions[index].phase = sessions[index].activeSubagentCount > 0 ? .running : .idle
             }
         } else {
+            guard Self.createsSession(event.kind) else { return }
+
             // New session
-            let phase: AgentSession.Phase = event.eventType == .userPromptSubmit ? .running : .idle
             var session = AgentSession(
                 id: sessionId,
-                projectDir: event.cwd,
+                projectDir: event.projectDir,
                 projectName: event.projectName,
-                agentSource: AgentSource(rawSource: event.source),
+                agentSource: event.source,
                 status: .active,
-                phase: phase,
+                phase: Self.phase(forNewSession: event.kind),
                 eventCount: 1,
-                startedAt: Date(),
-                lastEventAt: Date()
+                startedAt: event.occurredAt,
+                lastEventAt: event.occurredAt
             )
             session.terminalPid = event.terminalPid
             if let pid = event.terminalPid {
@@ -516,9 +444,49 @@ final class SessionStore {
             }
             session.shellPid = event.shellPid
             session.transcriptPath = event.transcriptPath
+            session.hostSessionId = event.hostSessionId
+            refreshTitle(&session, event: event)
+            session.activityDetail = event.activityDetail
             sessions.insert(session, at: 0)
         }
         persist()
+        // Notify on EVERY phase-mutating path (started/running/compacting/idle/
+        // ended/reactivation/new-session), not just .ended, so phase-derived
+        // consumers (stats pill and Agent Apps) refresh on time.
+        notifyPhasesChanged()
+    }
+
+    private static func createsSession(_ kind: AgentSessionEvent.Kind) -> Bool {
+        switch kind {
+        case .started, .running, .compacting, .subagentStarted:
+            return true
+        case .idle, .ended, .subagentStopped:
+            return false
+        }
+    }
+
+    private static func reactivatesEndedSession(_ kind: AgentSessionEvent.Kind) -> Bool {
+        switch kind {
+        case .started, .running, .compacting, .subagentStarted:
+            return true
+        case .idle, .ended, .subagentStopped:
+            return false
+        }
+    }
+
+    private static func phase(forNewSession kind: AgentSessionEvent.Kind) -> AgentSession.Phase {
+        switch kind {
+        case .compacting:
+            return .compacting
+        case .running, .subagentStarted:
+            return .running
+        case .started, .idle, .ended, .subagentStopped:
+            return .idle
+        }
+    }
+
+    private static func phase(forReactivated kind: AgentSessionEvent.Kind) -> AgentSession.Phase {
+        phase(forNewSession: kind)
     }
 
     private static func resolveBundleId(pid: Int) -> String? {

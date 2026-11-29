@@ -2,17 +2,24 @@ import SwiftUI
 
 /// Compact session switcher overlay positioned near the mascot.
 /// Triggered by double-tap Cmd when 2+ sessions are active.
+///
+/// Canson ceremony card like every overlay: #0b0b0b panel, white ink,
+/// hairline border, no shadow. Selection is the Daidai edge bar + a quiet
+/// white well - never a Daidai tint (orange washes mix to brown on
+/// Canson).
 struct SessionSwitcherView: View {
+    let surfaceDecisionStore: MaskoSurfaceDecisionStore
     @Environment(SessionSwitcherStore.self) var store
     @Environment(GlobalHotkeyManager.self) var hotkeyManager
 
     var body: some View {
-        if store.isActive {
+        if store.isActive,
+           surfaceDecisionStore.isVisible(SessionSwitcherStore.surfaceDefinition.id) {
             VStack(alignment: .leading, spacing: 0) {
                 if store.sessions.isEmpty {
                     Text("No active sessions")
-                        .font(Constants.body(size: 11))
-                        .foregroundStyle(Constants.textMuted)
+                        .font(MaskoType.metadata)
+                        .foregroundStyle(CansonCeremony.textMuted)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                 } else {
@@ -20,48 +27,48 @@ struct SessionSwitcherView: View {
                         SessionSwitcherRow(
                             session: session,
                             index: index,
+                            digitPrefix: hotkeyManager.digitModifierPrefix,
                             isSelected: index == store.selectedIndex,
                             showShortcuts: hotkeyManager.isCmdHeld,
                             onTap: { store.tapConfirm(index: index) }
                         )
 
                         if index < store.sessions.count - 1 {
-                            Divider()
+                            Rectangle()
+                                .fill(CansonCeremony.border)
+                                .frame(height: 1)
                                 .padding(.leading, 12)
                         }
                     }
                 }
 
                 // Hint bar — always visible
-                Divider()
-                Text("⌘⌘ switch · ⌘↵ focus · esc cancel")
-                    .font(.system(size: 8, weight: .medium, design: .rounded))
-                    .foregroundStyle(Color(red: 35/255, green: 17/255, blue: 60/255).opacity(0.35))
+                Rectangle()
+                    .fill(CansonCeremony.border)
+                    .frame(height: 1)
+                Text("\(hotkeyManager.doubleTapModifierLabel)\(hotkeyManager.doubleTapModifierLabel) switch · \(hotkeyManager.confirmLabel) focus · esc cancel")
+                    .font(MaskoType.metadata)
+                    .foregroundStyle(CansonCeremony.textMuted)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
             }
-            .animation(.easeInOut(duration: 0.15), value: hotkeyManager.isCmdHeld)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: Constants.cornerRadiusSmall))
-            .overlay(
-                RoundedRectangle(cornerRadius: Constants.cornerRadiusSmall)
-                    .stroke(Constants.border, lineWidth: 1)
-            )
-            .shadow(color: Constants.cardShadowColor, radius: 4, x: 0, y: 2)
+            .animation(Motion.standard(Motion.fast), value: hotkeyManager.isCmdHeld)
+            .cansonCard()
         }
     }
 }
 
 private struct SessionSwitcherRow: View {
-    let session: AgentSession
+    let session: SessionSwitcherStore.Item
     let index: Int
+    let digitPrefix: String
     let isSelected: Bool
     let showShortcuts: Bool
     let onTap: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            // Orange left accent for selected row
+            // Daidai left accent for selected row
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(isSelected ? Constants.orangePrimary : Color.clear)
                 .frame(width: 3, height: 28)
@@ -74,52 +81,57 @@ private struct SessionSwitcherRow: View {
             // Project name + phase
             VStack(alignment: .leading, spacing: 1) {
                 Text(projectLabel)
-                    .font(Constants.body(size: 11, weight: .medium))
-                    .foregroundStyle(Constants.textPrimary)
+                    .font(MaskoType.metadata)
+                    .foregroundStyle(CansonCeremony.textPrimary)
                     .lineLimit(1)
 
                 HStack(spacing: 4) {
+                    if let account = session.accountLabel {
+                        Circle()
+                            .fill(accountColor)
+                            .frame(width: 5, height: 5)
+                        Text(account)
+                            .foregroundStyle(accountColor)
+                        Text("·")
+                    }
                     Text(phaseLabel)
                     if let ago = relativeTime {
                         Text("·")
                         Text(ago)
                     }
                 }
-                .font(Constants.body(size: 9))
-                .foregroundStyle(Constants.textMuted)
+                .font(MaskoType.metadata)
+                .foregroundStyle(CansonCeremony.textMuted)
             }
 
             Spacer()
 
             // Shortcut badge — only when Cmd is held
             if showShortcuts {
-                Text("⌘\(index + 1)")
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Constants.textMuted)
+                ActionBadge(label: "\(digitPrefix)\(index + 1)")
                     .padding(.trailing, 4)
-                    .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
-        .background(isSelected ? Constants.orangePrimarySubtle : Color.clear)
+        .background(isSelected ? Color.white.opacity(0.08) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
     }
 
     private var projectLabel: String {
-        if let name = session.projectName { return name }
-        if let dir = session.projectDir {
-            return URL(fileURLWithPath: dir).lastPathComponent
-        }
-        return "Session"
+        session.projectLabel
+    }
+
+    private var accountColor: Color {
+        ClaudeAccountRegistry.color(named: session.accountColorName ?? "")
     }
 
     private var phaseColor: Color {
         switch session.phase {
-        case .running: return .green
-        case .idle: return Color(red: 160/255, green: 160/255, blue: 170/255)
-        case .compacting: return .purple
+        case .running: return Constants.successGreen
+        case .idle: return Color.white.opacity(0.35)
+        case .compacting: return Constants.warningYellow
         }
     }
 

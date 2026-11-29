@@ -1,8 +1,8 @@
 import XCTest
-@testable import masko_code
+@testable import masko
 
 final class ConstantsServerPortTests: XCTestCase {
-    private let defaults = UserDefaults.standard
+    private let defaults = UserDefaults.app
     private let serverPortKey = "serverPort"
 
     override func tearDown() {
@@ -16,11 +16,12 @@ final class ConstantsServerPortTests: XCTestCase {
         XCTAssertEqual(Constants.serverPort, Constants.defaultServerPort)
     }
 
-    func testServerPortMigratesLegacyDefault() {
-        defaults.set(Int(Constants.legacyDefaultServerPort), forKey: serverPortKey)
-
-        XCTAssertEqual(Constants.serverPort, Constants.defaultServerPort)
-        XCTAssertEqual(defaults.integer(forKey: serverPortKey), Int(Constants.defaultServerPort))
+    func testDefaultPortRangeStaysClearOfMaskoForMac() {
+        // Masko for Mac listens on 45832 and up to nine ports above it.
+        let maskoForMacRange: Range<UInt16> = 45832..<45842
+        let ours = Constants.defaultServerPort..<(Constants.defaultServerPort + 10)
+        XCTAssertEqual(Constants.defaultServerPort, 46832)
+        XCTAssertFalse(ours.overlaps(maskoForMacRange))
     }
 
     func testServerPortPreservesCustomStoredValue() {

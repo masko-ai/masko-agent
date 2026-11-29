@@ -61,5 +61,10 @@ struct AnyCodable: Codable {
 
     var stringValue: String? { value as? String }
     var intValue: Int? { value as? Int }
+    var doubleValue: Double? {
+        if let double = value as? Double { return double }
+        if let int = value as? Int { return Double(int) }
+        return nil
+    }
     var boolValue: Bool? { value as? Bool }
 }

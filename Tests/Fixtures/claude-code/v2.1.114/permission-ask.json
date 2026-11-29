@@ -1,0 +1,23 @@
+{
+  "cwd": "/Users/test/projects/masko",
+  "hook_event_name": "PermissionRequest",
+  "permission_mode": "plan",
+  "session_id": "25903067-f5ee-4e86-b981-ca46c0e005ed",
+  "shell_pid": 73863,
+  "terminal_pid": 6816,
+  "tool_input": {
+    "questions": [
+      {
+        "header": "Season",
+        "multiSelect": false,
+        "options": [
+          {"description": "Summer.", "label": "Summer"},
+          {"description": "Winter.", "label": "Winter"}
+        ],
+        "question": "Season?"
+      }
+    ]
+  },
+  "tool_name": "AskUserQuestion",
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/25903067-f5ee-4e86-b981-ca46c0e005ed.jsonl"
+}

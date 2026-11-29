@@ -11,7 +11,7 @@ import org.jetbrains.ide.HttpRequestHandler
 import org.jetbrains.ide.RestService
 
 /**
- * HTTP handler for Masko Code terminal focus requests.
+ * HTTP handler for Masko terminal focus requests.
  *
  * Listens on JetBrains' built-in server (port 63342):
  *   GET http://localhost:63342/api/masko/focus?pid=12345

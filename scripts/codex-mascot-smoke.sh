@@ -23,7 +23,7 @@ need_cmd rg
 need_cmd expect
 
 CODEX_SESSIONS_DIR="${CODEX_HOME:-$HOME/.codex}/sessions"
-EVENTS_FILE="$HOME/Library/Application Support/masko-desktop/events.json"
+EVENTS_FILE="$HOME/Library/Application Support/masko-agent/events.json"
 TMP_DIR="${TMPDIR:-/tmp}/codex-mascot-smoke"
 mkdir -p "$TMP_DIR"
 
@@ -217,7 +217,7 @@ fi
 if [[ ! -f "$EVENTS_FILE" ]]; then
   echo "Masko events file not found at:"
   echo "  $EVENTS_FILE"
-  echo "Start the app first with: swift run masko-code"
+  echo "Start the app first with: swift run masko"
   exit 1
 fi
 

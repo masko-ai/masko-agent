@@ -1,0 +1,99 @@
+{
+  "version": "1.0",
+  "name": "otto",
+  "initialNode": "idle",
+  "autoPlay": false,
+  "nodes": [
+    { "id": "idle",         "name": "Idle",         "transparentThumbnailUrl": null },
+    { "id": "watching",     "name": "Watching",     "transparentThumbnailUrl": null },
+    { "id": "alert",        "name": "Alert",        "transparentThumbnailUrl": null },
+    { "id": "celebrating",  "name": "Celebrating",  "transparentThumbnailUrl": null }
+  ],
+  "edges": [
+    {
+      "id": "idle-to-alert",
+      "source": "idle", "target": "alert",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[{ "op": "==", "input": "behavior::attention", "value": true }]],
+      "videos": {"webm": null, "hevc": null}, "priority": 30,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "watching-to-alert",
+      "source": "watching", "target": "alert",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[{ "op": "==", "input": "behavior::attention", "value": true }]],
+      "videos": {"webm": null, "hevc": null}, "priority": 30,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "idle-to-watching",
+      "source": "idle", "target": "watching",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[{ "op": "==", "input": "behavior::working", "value": true }]],
+      "videos": {"webm": null, "hevc": null}, "priority": 20,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "alert-to-watching",
+      "source": "alert", "target": "watching",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[
+        { "op": "==", "input": "behavior::attention", "value": false },
+        { "op": "==", "input": "behavior::working", "value": true }
+      ]],
+      "videos": {"webm": null, "hevc": null}, "priority": 20,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "watching-to-celebrating",
+      "source": "watching", "target": "celebrating",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[
+        { "op": "==", "input": "behavior::working", "value": false },
+        { "op": "==", "input": "behavior::attention", "value": false }
+      ]],
+      "videos": {"webm": null, "hevc": null}, "priority": 10,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "celebrating-to-idle",
+      "source": "celebrating", "target": "idle",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[
+        { "op": "==", "input": "behavior::working", "value": false },
+        { "op": "==", "input": "behavior::attention", "value": false }
+      ]],
+      "videos": {"webm": null, "hevc": null}, "priority": 5,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "alert-to-idle",
+      "source": "alert", "target": "idle",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[
+        { "op": "==", "input": "behavior::attention", "value": false },
+        { "op": "==", "input": "behavior::working", "value": false }
+      ]],
+      "videos": {"webm": null, "hevc": null}, "priority": 5,
+      "speed": null, "sound": null, "movement": null
+    },
+    {
+      "id": "watching-to-idle",
+      "source": "watching", "target": "idle",
+      "isLoop": false, "duration": 0.5,
+      "conditionGroups": [[
+        { "op": "==", "input": "behavior::working", "value": false },
+        { "op": "==", "input": "behavior::attention", "value": false }
+      ]],
+      "videos": {"webm": null, "hevc": null}, "priority": 1,
+      "speed": null, "sound": null, "movement": null
+    }
+  ],
+  "inputs": [
+    { "name": "behavior::attention",   "type": "boolean", "default": false },
+    { "name": "behavior::working", "type": "boolean", "default": false },
+    { "name": "behavior::rest", "type": "boolean", "default": false }
+  ],
+  "physics": null
+}

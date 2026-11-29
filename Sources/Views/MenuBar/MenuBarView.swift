@@ -1,198 +1,180 @@
 import SwiftUI
+import AppKit
 
+/// The menu bar menu, a native macOS menu: Show mascot, Mute, Open at
+/// login, Share anonymous usage, Connect agents, Check for updates (Update
+/// to a version while one waits) and Quit, plus "Allow keyboard shortcuts"
+/// while macOS has not granted Accessibility. Every other action lives in
+/// the quick actions dial around the mascot (double tap, or a right-click
+/// on it).
 struct MenuBarView: View {
     @Environment(AppStore.self) var appStore
     @Environment(OverlayManager.self) var overlayManager
     @Environment(AppUpdater.self) var appUpdater
+    @State private var sound = SoundPreference.shared
+    @State private var loginItem = LoginItemController.shared
+    @State private var shareUsage = AnalyticsService.shared.isEnabled
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack(spacing: 8) {
-                if let url = Bundle.module.url(forResource: "logo", withExtension: "png", subdirectory: "Images"),
-                   let nsImage = NSImage(contentsOf: url) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 24, height: 24)
-                }
-                Text("Masko Code")
-                    .font(Constants.heading(size: 14, weight: .bold))
-                    .foregroundColor(Constants.textPrimary)
-                Spacer()
-                Button(action: { AppDelegate.showDashboard() }) {
-                    Image(systemName: "arrow.up.forward.square")
-                        .foregroundColor(Constants.orangePrimary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding()
+        Toggle("Show mascot", isOn: showMascotBinding)
 
-            Divider().overlay(Constants.border)
+        Toggle("Mute", isOn: muteBinding)
 
-            // Server status
-            HStack {
-                Circle()
-                    .fill(appStore.isAssistantEventIngestionActive ? Color.green : Color.red)
-                    .frame(width: 8, height: 8)
-                Text(appStore.assistantEventIngestionStatusText)
-                    .font(Constants.body(size: 12))
-                    .foregroundColor(Constants.textMuted)
-                Spacer()
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 6)
-
-            Divider().overlay(Constants.border)
-
-            // Recent notifications
-            if appStore.notificationStore.recent.isEmpty {
-                Text("No recent notifications")
-                    .font(Constants.body(size: 12))
-                    .foregroundColor(Constants.textMuted)
-                    .padding()
-            } else {
-                ForEach(appStore.notificationStore.recent.prefix(5)) { notification in
-                    NotificationRow(notification: notification, compact: true)
-                        .padding(.horizontal)
-                        .padding(.vertical, 4)
-                }
+        Toggle("Open at login", isOn: loginItemBinding)
+            .onAppear {
+                loginItem.refresh()
+                appStore.agentConnections.refresh()
+                if appStore.isReady { appStore.hotkeyManager.refreshAccessibilityGrant() }
             }
 
-            Divider().overlay(Constants.border)
+        // Anonymous usage analytics (PostHog). Off stops all capture at once.
+        // MASKO_AGENT_ANALYTICS=0 turns it off for good, so the switch is
+        // then shown off and greyed out.
+        Toggle("Share anonymous usage", isOn: shareUsageBinding)
+            .disabled(AnalyticsService.disabledByEnvironment)
+            .onAppear { shareUsage = AnalyticsService.shared.isEnabled }
 
-            // Active sessions
-            if !appStore.sessionStore.activeSessions.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Active Sessions")
-                        .font(Constants.heading(size: 11, weight: .medium))
-                        .foregroundColor(Constants.textMuted)
-                    ForEach(appStore.sessionStore.activeSessions) { session in
-                        Button {
-                            IDETerminalFocus.focusSession(session)
-                        } label: {
-                            HStack {
-                                Image(systemName: "terminal")
-                                    .font(.caption)
-                                    .foregroundColor(Constants.orangePrimary)
-                                Text(session.projectName ?? "Unknown")
-                                    .font(Constants.body(size: 12))
-                                    .foregroundColor(Constants.textPrimary)
-                                Spacer()
-                                Image(systemName: "arrow.up.forward")
-                                    .font(.system(size: 9))
-                                    .foregroundColor(Constants.textMuted)
-                                Text("\(session.eventCount)")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(Constants.textMuted)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-
-                Divider().overlay(Constants.border)
+        if !appStore.hotkeyManager.accessibilityGranted {
+            // The global shortcuts (double tap, request card shortcuts,
+            // show or hide) need Accessibility; this is the only place
+            // that asks for it.
+            Button("Allow keyboard shortcuts…") {
+                appStore.hotkeyManager.requestAccessibilityPermission()
             }
-
-            // Mascot overlay toggle
-            HStack {
-                Image(systemName: overlayManager.isOverlayEnabled ? "eye" : "eye.slash")
-                    .font(.system(size: 12))
-                    .foregroundColor(Constants.textMuted)
-                Text("Mascot Overlay")
-                    .font(Constants.body(size: 12))
-                    .foregroundColor(Constants.textPrimary)
-                Spacer()
-                Button(action: {
-                    if overlayManager.isOverlayEnabled {
-                        overlayManager.disableOverlay()
-                    } else {
-                        overlayManager.enableOverlay()
-                        overlayManager.restoreIfNeeded()
-                    }
-                }) {
-                    Text(overlayManager.isOverlayEnabled ? "Disable" : "Enable")
-                        .font(Constants.heading(size: 11, weight: .semibold))
-                        .foregroundColor(overlayManager.isOverlayEnabled ? Constants.textMuted : .white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(overlayManager.isOverlayEnabled ? Constants.border : Constants.orangePrimary)
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 6)
-
-            Divider().overlay(Constants.border)
-
-            // Quick actions
-            Button(action: {
-                AppDelegate.showDashboard()
-            }) {
-                HStack {
-                    Text("Open Masko Dashboard")
-                        .font(Constants.body(size: 13))
-                        .foregroundColor(Constants.textPrimary)
-                    Spacer()
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
-
-            Button(action: {
-                AppDelegate.showDashboard()
-                // Navigate to settings + open doctor after a short delay
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    NotificationCenter.default.post(name: .openConnectionDoctor, object: nil)
-                }
-            }) {
-                HStack {
-                    Image(systemName: "stethoscope")
-                        .font(.system(size: 12))
-                        .foregroundColor(Constants.orangePrimary)
-                    Text("Diagnose Connection...")
-                        .font(Constants.body(size: 13))
-                        .foregroundColor(Constants.textPrimary)
-                    Spacer()
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
-
-            if appUpdater.isAvailable {
-                Button(action: { appUpdater.checkForUpdates() }) {
-                    HStack {
-                        Text("Check for Updates...")
-                            .font(Constants.body(size: 13))
-                            .foregroundColor(Constants.textPrimary)
-                        Spacer()
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(!appUpdater.canCheckForUpdates)
-                .padding(.horizontal)
-                .padding(.vertical, 6)
-            }
-
-            Button(action: {
-                NSApplication.shared.terminate(nil)
-            }) {
-                HStack {
-                    Text("Quit")
-                        .font(Constants.body(size: 13))
-                        .foregroundColor(Constants.textMuted)
-                    Spacer()
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
         }
-        .frame(width: 320)
-        .background(Constants.surfaceWhite)
+
+        Divider()
+
+        AgentConnectionsMenu()
+
+        Divider()
+
+        if let version = appUpdater.availableVersion {
+            Button("Update to \(version)…") {
+                appUpdater.installUpdate(surface: "menu_bar")
+            }
+        } else {
+            Button("Check for updates…") {
+                appUpdater.checkForUpdates()
+            }
+        }
+
+        Divider()
+
+        Button("Quit \(AppIdentity.productName)") {
+            AppDelegate.quit(.menuBar)
+        }
+        .keyboardShortcut("q")
+    }
+
+    /// On while the mascot is on the desk: off when it is turned off or
+    /// snoozed. Turning it on ends a snooze.
+    private var showMascotBinding: Binding<Bool> {
+        Binding(
+            get: { MenuBarMascotState.isShown(enabled: overlayManager.isOverlayEnabled, snoozed: overlayManager.isSnoozed) },
+            set: { show in
+                if show {
+                    appStore.showMascotOverlay(overlayManager, source: "menu_bar")
+                } else if overlayManager.isOverlayEnabled {
+                    appStore.toggleMascotOverlay(overlayManager, source: "menu_bar")
+                }
+            }
+        )
+    }
+
+    private var shareUsageBinding: Binding<Bool> {
+        Binding(
+            get: { shareUsage },
+            set: { share in
+                AnalyticsService.shared.setEnabled(share)
+                shareUsage = AnalyticsService.shared.isEnabled
+            }
+        )
+    }
+
+    private var muteBinding: Binding<Bool> {
+        Binding(
+            get: { sound.isMuted },
+            set: { muted in
+                sound.isMuted = muted
+                AnalyticsService.shared.track(.soundMuteChanged, properties: ["muted": muted])
+            }
+        )
+    }
+
+    private var loginItemBinding: Binding<Bool> {
+        Binding(
+            get: { loginItem.isEnabled },
+            set: { loginItem.setEnabled($0) }
+        )
+    }
+}
+
+/// What the menu bar's Show mascot shows. Pure.
+enum MenuBarMascotState {
+    static func isShown(enabled: Bool, snoozed: Bool) -> Bool {
+        enabled && !snoozed
+    }
+}
+
+/// "Connect agents": a checkmark per agent Masko can connect, the IDE
+/// extensions that jump to the right terminal tab, and Repair connections.
+private struct AgentConnectionsMenu: View {
+    @Environment(AppStore.self) var appStore
+
+    var body: some View {
+        let connections = appStore.agentConnections
+        Menu("Connect agents") {
+            ForEach(AgentConnectionTarget.allCases) { target in
+                let state = connections.state(target)
+                Toggle(
+                    AgentConnectionsMenuText.title(target, state: state),
+                    isOn: Binding(
+                        get: { state?.connected ?? false },
+                        set: { _ in Task { await appStore.toggleAgentConnection(target) } }
+                    )
+                )
+                // The same rule as the dial's Connect level: an agent that is not
+                // installed cannot be connected, but a connected one can always
+                // be disconnected.
+                .disabled(state == nil || state?.status == .notInstalled || connections.working != nil)
+            }
+
+            let ides = appStore.ideExtensionStatusStore.statuses.filter(\.isDetected)
+            if !ides.isEmpty {
+                Divider()
+                Section("Jump to the terminal tab in") {
+                    ForEach(ides) { status in
+                        Toggle(status.name, isOn: Binding(
+                            get: { status.isInstalled },
+                            set: { _ in Task { await appStore.toggleIDEExtension(status) } }
+                        ))
+                        .disabled(status.probeFailure != nil || appStore.ideExtensionStatusStore.isRefreshing)
+                    }
+                }
+            }
+
+            Divider()
+
+            Button(appStore.isRepairingConnections ? "Repairing…" : "Repair connections") {
+                Task { await appStore.repairConnections() }
+            }
+            .disabled(appStore.isRepairingConnections || !appStore.isReady)
+
+            if let error = connections.lastError {
+                Divider()
+                Text(error)
+            }
+        }
+    }
+}
+
+/// Row titles of "Connect agents". Pure.
+enum AgentConnectionsMenuText {
+    static func title(_ target: AgentConnectionTarget, state: AgentConnectionState?) -> String {
+        if state?.status == .notInstalled {
+            return "\(target.displayName) (not installed on this Mac)"
+        }
+        return target.displayName
     }
 }

@@ -1,0 +1,14 @@
+{
+  "cwd": "/Users/test/projects/masko/masko-desktop",
+  "hook_event_name": "PermissionRequest",
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/correlate-session.jsonl",
+  "shell_pid": 11884,
+  "tool_input": {
+    "command": "npm test",
+    "description": "Run the npm test suite"
+  },
+  "session_id": "corr-session-v2-1-114",
+  "permission_mode": "default",
+  "terminal_pid": 6816,
+  "tool_name": "Bash"
+}

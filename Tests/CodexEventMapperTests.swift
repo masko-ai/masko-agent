@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import masko_code
+@testable import masko
 
 final class CodexEventMapperTests: XCTestCase {
     func testSessionMetaMapsToSessionStartForDesktop() throws {
@@ -87,6 +87,7 @@ final class CodexEventMapperTests: XCTestCase {
         XCTAssertEqual(stopResult.events.first?.hookEventName, HookEventType.stop.rawValue)
         XCTAssertEqual(stopResult.events.first?.reason, "completed")
         XCTAssertEqual(stopResult.events.first?.lastAssistantMessage, "Done")
+        XCTAssertEqual(stopResult.events.first?.taskId, "turn_123")
         XCTAssertEqual(stopResult.events.last?.hookEventName, HookEventType.taskCompleted.rawValue)
         XCTAssertEqual(stopResult.events.last?.taskId, "turn_123")
         XCTAssertEqual(stopResult.events.last?.taskSubject, "Done")
@@ -223,7 +224,7 @@ final class CodexEventMapperTests: XCTestCase {
         XCTAssertEqual(postTool.toolResponse?["exit_code"]?.intValue, 1)
     }
 
-    func testCompactedEventMapsToPreCompact() throws {
+    func testCompactedEventMapsToPostCompact() throws {
         let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
             sessionId: sessionId,
@@ -239,12 +240,12 @@ final class CodexEventMapperTests: XCTestCase {
         let result = CodexEventMapper.parse(line: line, fileURL: fileURL, context: context)
 
         XCTAssertEqual(result.events.count, 1)
-        XCTAssertEqual(result.events.first?.hookEventName, HookEventType.preCompact.rawValue)
+        XCTAssertEqual(result.events.first?.hookEventName, HookEventType.postCompact.rawValue)
         XCTAssertEqual(result.events.first?.source, "codex-cli")
         XCTAssertEqual(result.events.first?.reason, "context_compacted")
     }
 
-    func testContextCompactedEventMessageMapsToPreCompact() throws {
+    func testContextCompactedEventMessageMapsToPostCompact() throws {
         let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
             sessionId: sessionId,
@@ -260,29 +261,156 @@ final class CodexEventMapperTests: XCTestCase {
         let result = CodexEventMapper.parse(line: line, fileURL: fileURL, context: context)
 
         XCTAssertEqual(result.events.count, 1)
-        XCTAssertEqual(result.events.first?.hookEventName, HookEventType.preCompact.rawValue)
+        XCTAssertEqual(result.events.first?.hookEventName, HookEventType.postCompact.rawValue)
         XCTAssertEqual(result.events.first?.reason, "context_compacted")
     }
 
-    func testItemCompletedMapsToTaskCompleted() throws {
+    func testItemCompletedIsNotATurnCompletion() throws {
         let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
+            sessionId: sessionId,
+            cwd: "/Users/test/project",
+            source: "vscode",
+            originator: "Codex Desktop"
+        )
+        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
+        let lines = [
+            ##"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn_plan","item":{"type":"Plan","id":"plan_1","text":"# Do the thing\n\n- step"}}}"##,
+            #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn_1","item":{"type":"Reasoning","id":"rs_1","summary_text":[],"raw_content":[]}}}"#,
+            #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn_1","item":{"type":"AgentMessage","id":"msg_1","content":[{"type":"Text","text":"Checking the next step."}],"phase":"commentary"}}}"#,
+        ]
+
+        for line in lines {
+            let result = CodexEventMapper.parse(line: line, fileURL: fileURL, context: context)
+            XCTAssertTrue(result.events.isEmpty, "item_completed is per item, not per turn: \(line)")
+        }
+    }
+
+    func testRequestUserInputAsyncMapsTitleAndStringOptionsToQuestionRequest() throws {
+        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
+        let context = CodexSessionContext(
+            sessionId: sessionId,
+            cwd: "/Users/test/project",
+            source: "vscode",
+            originator: "Codex Desktop"
+        )
+        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
+        let line = #"""
+        {"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Which browser should I use?\",\"options\":[\"Safari\",\"Chrome\"]}]}","call_id":"call_async_q"}}
+        """#
+
+        let result = CodexEventMapper.parse(line: line, fileURL: fileURL, context: context)
+
+        XCTAssertEqual(result.events.map(\.hookEventName), [
+            HookEventType.preToolUse.rawValue,
+            HookEventType.permissionRequest.rawValue,
+        ])
+        let request = try XCTUnwrap(result.events.last)
+        XCTAssertEqual(request.toolName, "AskUserQuestion")
+        XCTAssertEqual(request.toolUseId, "call_async_q")
+        XCTAssertEqual(request.message, "Which browser should I use?")
+        let parsed = try XCTUnwrap(InteractionRequest(agentEvent: request).parsedQuestions)
+        XCTAssertEqual(parsed.first?.question, "Which browser should I use?")
+        XCTAssertEqual(parsed.first?.options.map(\.label), ["Safari", "Chrome"])
+    }
+
+    func testAsyncQuestionReceiptIsNotAToolCompletionAndReplyIsAPrompt() throws {
+        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
+        var context: CodexSessionContext? = CodexSessionContext(
+            sessionId: sessionId,
+            cwd: "/Users/test/project",
+            source: "vscode",
+            originator: "Codex Desktop"
+        )
+        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
+        let call = #"""
+        {"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Which browser should I use?\"}]}","call_id":"call_async_q"}}
+        """#
+        let receipt = #"""
+        {"type":"response_item","payload":{"type":"function_call_output","call_id":"call_async_q","output":"{\"accepted\":true}"}}
+        """#
+        let reply = #"""
+        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"call_async_q\\\",0]\",\"question\":\"Which browser should I use?\",\"answer\":\"Chrome.\"}]\n</send_user_message_question_reply>\n"}]}}
+        """#
+
+        let callResult = CodexEventMapper.parse(line: call, fileURL: fileURL, context: context)
+        context = callResult.context ?? context
+        let receiptResult = CodexEventMapper.parse(line: receipt, fileURL: fileURL, context: context)
+        let replyResult = CodexEventMapper.parse(line: reply, fileURL: fileURL, context: context)
+
+        XCTAssertTrue(receiptResult.events.isEmpty, "the receipt must not close the question card")
+        XCTAssertEqual(replyResult.events.map(\.hookEventName), [HookEventType.userPromptSubmit.rawValue])
+        XCTAssertEqual(replyResult.events.first?.source, "codex-desktop")
+    }
+
+    func testTopLevelFunctionCallRecordsMapLikeResponseItems() throws {
+        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
+        var context: CodexSessionContext? = CodexSessionContext(
             sessionId: sessionId,
             cwd: "/Users/test/project",
             source: "cli",
             originator: "codex_cli_rs"
         )
         let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
-        let line = #"""
-        {"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn_plan","item":{"type":"Plan","id":"plan_1","text":"# Do the thing\n\n- step"}}}
+        // Older logs: top-level records whose payload has no type of its own.
+        let call = #"""
+        {"type":"function_call","payload":{"name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Pick one\"}]}","call_id":"call_legacy_q"}}
+        """#
+        let receipt = #"""
+        {"type":"function_call_output","payload":{"call_id":"call_legacy_q","output":"{\"accepted\":true}"}}
         """#
 
-        let result = CodexEventMapper.parse(line: line, fileURL: fileURL, context: context)
+        let callResult = CodexEventMapper.parse(line: call, fileURL: fileURL, context: context)
+        context = callResult.context ?? context
+        let receiptResult = CodexEventMapper.parse(line: receipt, fileURL: fileURL, context: context)
 
-        XCTAssertEqual(result.events.count, 1)
-        XCTAssertEqual(result.events.first?.hookEventName, HookEventType.taskCompleted.rawValue)
-        XCTAssertEqual(result.events.first?.taskId, "turn_plan")
-        XCTAssertEqual(result.events.first?.taskSubject, "# Do the thing")
+        XCTAssertEqual(callResult.events.first?.hookEventName, HookEventType.preToolUse.rawValue)
+        XCTAssertEqual(callResult.events.first?.toolUseId, "call_legacy_q")
+        XCTAssertTrue(receiptResult.events.isEmpty, "the receipt must not close the question card")
+    }
+
+    func testTurnEndQuestionBuildsQuestionCardOnlyForQuestionStops() throws {
+        let question = AgentEvent(
+            hookEventName: HookEventType.stop.rawValue,
+            sessionId: "codex-session",
+            cwd: "/Users/test/project",
+            source: "codex-cli",
+            lastAssistantMessage: "The form is ready.\n\nShould I **submit again**, or follow up?",
+            taskId: "turn_q"
+        )
+        let request = try XCTUnwrap(CodexEventMapper.turnEndQuestion(for: question))
+        XCTAssertEqual(request.eventType, .permissionRequest)
+        XCTAssertEqual(request.toolName, "AskUserQuestion")
+        XCTAssertEqual(request.toolUseId, "codex-turn-question-codex-session-turn_q")
+        XCTAssertEqual(request.message, "Should I **submit again**, or follow up?")
+        XCTAssertEqual(
+            InteractionRequest(agentEvent: request).parsedQuestions?.first?.question,
+            "Should I **submit again**, or follow up?"
+        )
+
+        let done = AgentEvent(
+            hookEventName: HookEventType.stop.rawValue,
+            sessionId: "codex-session",
+            source: "codex-cli",
+            lastAssistantMessage: "Committed the change."
+        )
+        XCTAssertNil(CodexEventMapper.turnEndQuestion(for: done))
+
+        let interrupted = AgentEvent(
+            hookEventName: HookEventType.stop.rawValue,
+            sessionId: "codex-session",
+            source: "codex-cli",
+            reason: "interrupted",
+            lastAssistantMessage: "Should I continue?"
+        )
+        XCTAssertNil(CodexEventMapper.turnEndQuestion(for: interrupted))
+
+        let claude = AgentEvent(
+            hookEventName: HookEventType.stop.rawValue,
+            sessionId: "claude-session",
+            lastAssistantMessage: "Should I continue?"
+        )
+        XCTAssertNil(CodexEventMapper.turnEndQuestion(for: claude), "only Codex turns are mapped")
     }
 
     func testReviewModeEventsMapToConfigChange() throws {
@@ -409,10 +537,9 @@ final class CodexEventMapperTests: XCTestCase {
         XCTAssertEqual(result.events.count, 1)
         XCTAssertEqual(result.events.first?.hookEventName, HookEventType.notification.rawValue)
         XCTAssertEqual(result.events.first?.notificationType, "codex_token_count")
-        XCTAssertEqual(result.events.first?.message, "Token usage: primary 11%, secondary 14%")
     }
 
-    func testTokenCountFallsBackToAbsoluteUsageWhenRateLimitsMissing() throws {
+    func testTokenCountCarriesAbsoluteUsageFields() throws {
         let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
             sessionId: sessionId,
@@ -430,10 +557,10 @@ final class CodexEventMapperTests: XCTestCase {
         XCTAssertEqual(result.events.count, 1)
         XCTAssertEqual(result.events.first?.hookEventName, HookEventType.notification.rawValue)
         XCTAssertEqual(result.events.first?.notificationType, "codex_token_count")
-        XCTAssertEqual(
-            result.events.first?.message,
-            "Token usage: total 14,348, input 13,500 (+ 3,456 cached), output 848 (reasoning 793)"
-        )
+        // TokenLedger and the Codex AgentSystemApp read these fields, not the message.
+        XCTAssertEqual(result.events.first?.inputTokens, 13500)
+        XCTAssertEqual(result.events.first?.outputTokens, 848)
+        XCTAssertEqual(result.events.first?.cacheReadInputTokens, 3456)
     }
 
     func testResponseItemMessageMapsToNotification() throws {

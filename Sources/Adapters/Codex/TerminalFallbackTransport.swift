@@ -3,15 +3,27 @@ import Foundation
 /// Fallback transport for agents that cannot accept background replies from the mascot.
 /// Exposes only `openTerminal` capability so UI can direct the user to answer in the terminal.
 final class TerminalFallbackTransport: ResponseTransport {
-    private let event: AgentEvent
+    typealias OpenTerminalHandler = @MainActor () -> Void
+    typealias Clock = () -> Date
+
+    private let openTerminalHandler: OpenTerminalHandler
+    private let expiresAt: Date
+    private let now: Clock
     private var handlers: [() -> Void] = []
     private var cancelled = false
 
     var capabilities: Set<ResponseCapability> { [.openTerminal] }
-    var isAlive: Bool { !cancelled }
+    var isAlive: Bool { !cancelled && now() < expiresAt }
 
-    init(event: AgentEvent) {
-        self.event = event
+    init(
+        event _: AgentEvent,
+        maxLifetime: TimeInterval = 5 * 60,
+        now: @escaping Clock = Date.init,
+        openTerminalHandler: @escaping OpenTerminalHandler = {}
+    ) {
+        self.now = now
+        self.expiresAt = now().addingTimeInterval(maxLifetime)
+        self.openTerminalHandler = openTerminalHandler
     }
 
     func sendDecision(_ decision: PermissionDecision) {
@@ -43,17 +55,8 @@ final class TerminalFallbackTransport: ResponseTransport {
     }
 
     private func openTerminal() {
-        if event.terminalPid != nil || event.shellPid != nil {
-            IDETerminalFocus.focus(
-                terminalPid: event.terminalPid,
-                shellPid: event.shellPid,
-                projectDir: event.cwd
-            )
-            return
+        Task { @MainActor in
+            openTerminalHandler()
         }
-        if CodexInteractiveBridge.focus(event: event) {
-            return
-        }
-        IDETerminalFocus.focus(projectDir: event.cwd)
     }
 }

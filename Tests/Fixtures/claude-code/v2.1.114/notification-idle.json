@@ -1,0 +1,10 @@
+{
+  "notification_type": "idle_prompt",
+  "hook_event_name": "Notification",
+  "cwd": "/Users/test/projects/masko",
+  "shell_pid": 25014,
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/ec34532f-20cb-4c29-a48c-00930e3da31a.jsonl",
+  "terminal_pid": 6816,
+  "message": "Claude is waiting for your input",
+  "session_id": "ec34532f-20cb-4c29-a48c-00930e3da31a"
+}

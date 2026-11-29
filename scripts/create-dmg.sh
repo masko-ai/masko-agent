@@ -21,11 +21,21 @@ cp -R "$APP_PATH" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"
 
 # ── Create read-write DMG ───────────────────────────────────
-# Extra space for the background image we'll add after mounting
+# Add 20 percent plus 64 MB for the background image, filesystem metadata,
+# and future resource growth. A fixed image size breaks as soon as a bundled
+# runtime makes the application larger than the previous release.
+STAGING_KB="$(du -sk "$STAGING" | awk '{print $1}')"
+STAGING_MB="$(( (STAGING_KB + 1023) / 1024 ))"
+DMG_SIZE_MB="$(( STAGING_MB + (STAGING_MB / 5) + 64 ))"
+if [ "$DMG_SIZE_MB" -lt 150 ]; then
+  DMG_SIZE_MB=150
+fi
+
+echo "Creating ${DMG_SIZE_MB} MB staging image for ${STAGING_MB} MB of content..."
 hdiutil create -volname "$VOL_NAME" \
   -srcfolder "$STAGING" \
   -ov -format UDRW -fs HFS+ \
-  -size 40m \
+  -size "${DMG_SIZE_MB}m" \
   "$TMP_DMG"
 
 # ── Eject any stale mount ────────────────────────────────────
@@ -43,28 +53,33 @@ python3 "$BG_SCRIPT" "$MOUNT/.background/bg.png"
 
 # ── Customise Finder window ─────────────────────────────────
 # Use full POSIX path converted to alias for background reference
-osascript <<EOF
-tell application "Finder"
-  tell disk "$VOL_NAME"
-    open
-    set current view of container window to icon view
-    set toolbar visible of container window to false
-    set statusbar visible of container window to false
-    set bounds of container window to {200, 200, 840, 620}
-    set opts to icon view options of container window
-    set arrangement of opts to not arranged
-    set icon size of opts to 80
-    set background picture of opts to file ".background:bg.png"
-    set position of item "${VOL_NAME}.app" of container window to {160, 200}
-    set position of item "Applications" of container window to {480, 200}
-    close
-    open
-    update without registering applications
-    delay 1
-    close
+if ! osascript <<EOF
+with timeout of 20 seconds
+  tell application "Finder"
+    tell disk "$VOL_NAME"
+      open
+      set current view of container window to icon view
+      set toolbar visible of container window to false
+      set statusbar visible of container window to false
+      set bounds of container window to {200, 200, 840, 620}
+      set opts to icon view options of container window
+      set arrangement of opts to not arranged
+      set icon size of opts to 80
+      set background picture of opts to file ".background:bg.png"
+      set position of item "${VOL_NAME}.app" of container window to {160, 200}
+      set position of item "Applications" of container window to {480, 200}
+      close
+      open
+      update without registering applications
+      delay 1
+      close
+    end tell
   end tell
-end tell
+end timeout
 EOF
+then
+  echo "Warning: Finder layout customization failed; continuing with a valid DMG."
+fi
 
 sleep 1
 sync

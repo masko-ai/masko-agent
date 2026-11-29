@@ -1,0 +1,31 @@
+{
+  "version": "2.1",
+  "name": "Starter",
+  "canvasName": "Starter",
+  "initialNode": "rest",
+  "autoPlay": true,
+  "nodes": [
+    {
+      "id": "rest",
+      "name": "Rest",
+      "transparentThumbnailUrl": "https://cdn.example.test/images/rest.png"
+    }
+  ],
+  "edges": [
+    {
+      "id": "rest-loop",
+      "name": "Rest",
+      "source": "rest",
+      "target": "rest",
+      "isLoop": true,
+      "duration": 4,
+      "conditions": [],
+      "videos": {
+        "webm": "",
+        "hevc": "https://cdn.example.test/animations/rest-loop.mov"
+      },
+      "speed": 2
+    }
+  ],
+  "inputs": []
+}

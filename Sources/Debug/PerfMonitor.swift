@@ -7,8 +7,7 @@ import os
 ///
 /// Usage:
 ///   PerfMonitor.shared.start()          // Call once at app launch
-///   PerfMonitor.shared.track(.setInput)  // Increment event counter
-///   PerfMonitor.shared.stop()            // Teardown
+///   PerfMonitor.shared.track(.setFrame)  // Increment event counter
 ///
 /// Reads live stats via `PerfMonitor.shared.snapshot()`
 @MainActor
@@ -18,24 +17,42 @@ final class PerfMonitor {
     // MARK: - Event Types
 
     enum Event: String, CaseIterable {
-        case setInput = "setInput"
-        case evaluateAndFire = "evaluateAndFire"
         case setFrame = "setFrame"
+        case setFrameOrigin = "setFrameOrigin"
         case syncPermissionPanel = "syncPermissionPanel"
-        case viewBodyStateMachine = "viewBody.StateMachineView"
         case viewBodyStatsHUD = "viewBody.StatsHUD"
         case viewBodyDebugHUD = "viewBody.DebugHUD"
-        case viewBodyPermissionStack = "viewBody.PermissionStack"
         case viewBodyStatsOverlay = "viewBody.StatsOverlay"
+        case sessionWatcherCallback = "session.watcherCallback"
+        case sessionChangedFile = "session.changedFile"
+        case sessionReconciliation = "session.reconciliation"
+        case claudeInitialScan = "claude.initialScan"
+        case codexInitialScan = "codex.initialScan"
+        case connectorLeaseStart = "connector.leaseStart"
+        case connectorLeaseStop = "connector.leaseStop"
+        case connectorLeaseStartFailure = "connector.leaseStartFailure"
+        case physicsUpdate = "physics.update"
+        case savePosition = "overlay.savePosition"
+        case motionReading = "motion.reading"
+        case motionTiltInput = "motion.tiltInput"
+        case videoCacheBatchPreparation = "videoCache.batchPreparation"
+        case videoPlayerLoad = "videoPlayer.load"
     }
 
     // MARK: - Snapshot (read-only stats for display)
 
     struct Snapshot {
         let countsPerSecond: [Event: Int]
-        let mainThreadStallMs: Double   // longest stall in current window
+        let slowDurationsMs: [Event: Double]
+        let mainQueueDelayMs: Double   // longest main-queue response delay in current window
         let memoryMB: Double            // RSS in MB
         let livingAVPlayers: Int
+        let overlayAVPlayers: Int
+    }
+
+    enum AVPlayerOwner: String, CaseIterable {
+        case mascotPlayer = "overlay.mascotPlayer"
+        case other = "other"
     }
 
     // MARK: - Private state
@@ -43,18 +60,21 @@ final class PerfMonitor {
     private var counters: [Event: Int] = [:]
     private var previousCounters: [Event: Int] = [:]
     private var ratesPerSecond: [Event: Int] = [:]
+    private var slowDurationsMs: [Event: Double] = [:]
+    private var latestSlowDurationsMs: [Event: Double] = [:]
 
     private var stallDetectionTimer: DispatchSourceTimer?
     private var lastMainThreadPing: CFAbsoluteTime = 0
-    private var worstStallMs: Double = 0
+    private var worstMainQueueDelayMs: Double = 0
 
     private var reportTimer: Timer?
     private var isRunning = false
 
     private(set) var livingAVPlayers: Int = 0
+    private var livingAVPlayersByOwner: [AVPlayerOwner: Int] = [:]
 
     // os_signpost for Instruments integration
-    nonisolated static let signpostLog = OSLog(subsystem: "com.masko.desktop", category: "Perf")
+    nonisolated static let signpostLog = OSLog(subsystem: "com.masko.agent", category: "Perf")
 
     private init() {
         for event in Event.allCases { counters[event] = 0 }
@@ -70,21 +90,14 @@ final class PerfMonitor {
             counters[event] = 0
             previousCounters[event] = 0
             ratesPerSecond[event] = 0
+            slowDurationsMs[event] = 0
+            latestSlowDurationsMs[event] = 0
         }
 
         startStallDetection()
         startReportTimer()
 
         print("[PerfMonitor] Started")
-    }
-
-    func stop() {
-        isRunning = false
-        stallDetectionTimer?.cancel()
-        stallDetectionTimer = nil
-        reportTimer?.invalidate()
-        reportTimer = nil
-        print("[PerfMonitor] Stopped")
     }
 
     // MARK: - Event Tracking
@@ -103,30 +116,48 @@ final class PerfMonitor {
         let start = CFAbsoluteTimeGetCurrent()
         block()
         let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        recordMeasuredEvent(event, elapsed: elapsed, threshold: threshold)
+        return elapsed
+    }
+
+    func recordDuration(_ event: Event, elapsed: Double, threshold: Double = 16) {
         if elapsed > threshold {
             os_signpost(.event, log: PerfMonitor.signpostLog, name: "slow_op",
                         "%{public}s took %.1fms", event.rawValue, elapsed)
             print("[PerfMonitor] SLOW: \(event.rawValue) took \(String(format: "%.1f", elapsed))ms (threshold: \(Int(threshold))ms)")
+            slowDurationsMs[event] = max(slowDurationsMs[event, default: 0], elapsed)
         }
+        counters[event, default: 0] += 1
+    }
+
+    private nonisolated func recordMeasuredEvent(_ event: Event, elapsed: Double, threshold: Double) {
         Task { @MainActor in
-            self.counters[event, default: 0] += 1
+            self.recordDuration(event, elapsed: elapsed, threshold: threshold)
         }
-        return elapsed
     }
 
     // MARK: - AVPlayer Tracking
 
-    func avPlayerCreated() { livingAVPlayers += 1 }
-    func avPlayerDestroyed() { livingAVPlayers = max(0, livingAVPlayers - 1) }
+    func avPlayerCreated(owner: AVPlayerOwner = .other) {
+        livingAVPlayers += 1
+        livingAVPlayersByOwner[owner, default: 0] += 1
+    }
+
+    func avPlayerDestroyed(owner: AVPlayerOwner = .other) {
+        livingAVPlayers = max(0, livingAVPlayers - 1)
+        livingAVPlayersByOwner[owner] = max(0, livingAVPlayersByOwner[owner, default: 0] - 1)
+    }
 
     // MARK: - Snapshot
 
     func snapshot() -> Snapshot {
         Snapshot(
             countsPerSecond: ratesPerSecond,
-            mainThreadStallMs: worstStallMs,
+            slowDurationsMs: latestSlowDurationsMs,
+            mainQueueDelayMs: worstMainQueueDelayMs,
             memoryMB: currentMemoryMB(),
-            livingAVPlayers: livingAVPlayers
+            livingAVPlayers: livingAVPlayers,
+            overlayAVPlayers: livingAVPlayersByOwner[.mascotPlayer, default: 0]
         )
     }
 
@@ -148,13 +179,13 @@ final class PerfMonitor {
 
                 Task { @MainActor in
                     guard let self, self.isRunning else { return }
-                    if stallMs > self.worstStallMs {
-                        self.worstStallMs = stallMs
+                    if stallMs > self.worstMainQueueDelayMs {
+                        self.worstMainQueueDelayMs = stallMs
                     }
                     if stallMs > 250 {
-                        os_signpost(.event, log: PerfMonitor.signpostLog, name: "main_thread_stall",
-                                    "Stall: %.0fms", stallMs)
-                        print("[PerfMonitor] STALL: main thread blocked for \(String(format: "%.0f", stallMs))ms")
+                        os_signpost(.event, log: PerfMonitor.signpostLog, name: "main_queue_delay",
+                                    "Delay: %.0fms", stallMs)
+                        print("[PerfMonitor] MAIN QUEUE DELAY: \(String(format: "%.0f", stallMs))ms")
                     }
                 }
             }
@@ -185,25 +216,29 @@ final class PerfMonitor {
 
             // Warn on hot paths
             switch event {
-            case .setInput where rate > 10:
-                print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <10)")
             case .setFrame where rate > 5:
                 print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <5)")
-            case .viewBodyStateMachine, .viewBodyStatsHUD, .viewBodyDebugHUD,
-                 .viewBodyPermissionStack, .viewBodyStatsOverlay:
+            case .savePosition where rate > 10:
+                print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <10)")
+            case .motionReading where rate > 35,
+                 .motionTiltInput where rate > 35:
+                print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <=35)")
+            case .viewBodyStatsHUD, .viewBodyDebugHUD, .viewBodyStatsOverlay:
                 if rate > 5 {
                     print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <5)")
                 }
             default: break
             }
         }
+        latestSlowDurationsMs = slowDurationsMs
+        for event in Event.allCases { slowDurationsMs[event] = 0 }
 
         // Reset worst stall for next window
-        let stall = worstStallMs
-        if stall > 100 {
-            print("[PerfMonitor] Worst stall this second: \(String(format: "%.0f", stall))ms")
+        let mainQueueDelay = worstMainQueueDelayMs
+        if mainQueueDelay > 100 {
+            print("[PerfMonitor] Worst main queue delay this second: \(String(format: "%.0f", mainQueueDelay))ms")
         }
-        worstStallMs = 0
+        worstMainQueueDelayMs = 0
 
         // Memory check
         let mem = currentMemoryMB()
@@ -211,9 +246,12 @@ final class PerfMonitor {
             print("[PerfMonitor] WARNING: Memory at \(String(format: "%.0f", mem))MB (target: <500MB)")
         }
 
-        // AVPlayer check
-        if livingAVPlayers > 2 {
-            print("[PerfMonitor] WARNING: \(livingAVPlayers) living AVPlayers (target: <=2)")
+        // AVPlayer check. The overlay renderer is intentionally capped at two
+        // players; AVPlayers of other owners are counted apart and
+        // should not trigger the overlay warning.
+        let overlayPlayers = livingAVPlayersByOwner[.mascotPlayer, default: 0]
+        if overlayPlayers > 2 {
+            print("[PerfMonitor] WARNING: \(overlayPlayers) overlay AVPlayers (target: <=2, total: \(livingAVPlayers))")
         }
     }
 
@@ -230,5 +268,47 @@ final class PerfMonitor {
         guard result == KERN_SUCCESS else { return 0 }
         return Double(info.resident_size) / 1_048_576
     }
+}
+
+/// Nonisolated DEBUG helper for probes that run from plain classes or
+/// background callbacks. It records back onto `PerfMonitor` on the main actor
+/// without forcing the measured operation itself onto the main actor.
+enum PerfProbe {
+    static func track(_ event: PerfMonitor.Event) {
+        Task { @MainActor in
+            PerfMonitor.shared.recordDuration(event, elapsed: 0, threshold: .infinity)
+        }
+    }
+
+    @discardableResult
+    static func measure(_ event: PerfMonitor.Event, threshold: Double = 16, _ block: () -> Void) -> Double {
+        let start = CFAbsoluteTimeGetCurrent()
+        block()
+        let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        record(event, elapsed: elapsed, threshold: threshold)
+        return elapsed
+    }
+
+    static func measureReturning<T>(
+        _ event: PerfMonitor.Event,
+        threshold: Double = 16,
+        _ block: () -> T
+    ) -> T {
+        let start = CFAbsoluteTimeGetCurrent()
+        let result = block()
+        let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        record(event, elapsed: elapsed, threshold: threshold)
+        return result
+    }
+
+    static func record(_ event: PerfMonitor.Event, elapsed: Double, threshold: Double = 16) {
+        Task { @MainActor in
+            PerfMonitor.shared.recordDuration(event, elapsed: elapsed, threshold: threshold)
+        }
+    }
+}
+
+enum DebugSwiftUIChanges {
+    static let isEnabled = ProcessInfo.processInfo.environment["MASKO_VERBOSE_SWIFTUI_CHANGES"] == "1"
 }
 #endif

@@ -2,46 +2,52 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key>
-    <string>masko-code</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.masko.desktop</string>
-    <key>CFBundleName</key>
-    <string>Masko Code</string>
-    <key>CFBundleDisplayName</key>
-    <string>Masko Code</string>
-    <key>CFBundleVersion</key>
-    <string>52</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.13.13</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>LSUIElement</key>
-    <false/>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>ATSApplicationFontsPath</key>
-    <string>Fonts</string>
-    <key>SUFeedURL</key>
-    <string>https://masko.ai/api/desktop/appcast</string>
-    <key>SUPublicEDKey</key>
-    <string>/BVYK9Q4hZORSn/xfhu4BCCLrug5zEA5WkwXG2lgdiw=</string>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Masko Code needs permission to switch to the correct terminal tab when you interact with permission bubbles.</string>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleURLSchemes</key>
-            <array>
-                <string>masko</string>
-            </array>
-            <key>CFBundleURLName</key>
-            <string>com.masko.desktop</string>
-        </dict>
-    </array>
+	<key>ATSApplicationFontsPath</key>
+	<string>Fonts</string>
+	<key>CFBundleDisplayName</key>
+	<string>Masko Agent</string>
+	<key>CFBundleExecutable</key>
+	<string>masko-agent</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.masko.agent</string>
+	<key>CFBundleName</key>
+	<string>Masko Agent</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.masko.agent</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>masko-agent</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Masko Agent needs permission to switch to the correct terminal tab when you interact with permission bubbles.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://masko.ai/api/agent/appcast</string>
+	<key>SUPublicEDKey</key>
+	<string>/BVYK9Q4hZORSn/xfhu4BCCLrug5zEA5WkwXG2lgdiw=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>3600</integer>
 </dict>
 </plist>

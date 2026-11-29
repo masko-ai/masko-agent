@@ -1,0 +1,10 @@
+{
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/691f6a02-c471-479d-9671-200bddbf7e38.jsonl",
+  "terminal_pid": 6816,
+  "session_id": "691f6a02-c471-479d-9671-200bddbf7e38",
+  "shell_pid": 11884,
+  "task_subject": "Rewire EventBus to call notificationsRepo.ingest",
+  "task_id": "10",
+  "cwd": "/Users/test/projects/masko/masko-desktop",
+  "hook_event_name": "TaskCompleted"
+}

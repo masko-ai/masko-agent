@@ -1,0 +1,4 @@
+{"type":"assistant","sessionId":"fixture-session","cwd":"/Users/fixture/proj","message":{"role":"assistant","model":"claude-opus-4-8","stop_reason":"tool_use","usage":{"input_tokens":397,"output_tokens":319,"cache_read_input_tokens":16202,"cache_creation_input_tokens":78070}}}
+{"type":"assistant","sessionId":"fixture-session","cwd":"/Users/fixture/proj","message":{"role":"assistant","model":"claude-opus-4-8","stop_reason":"tool_use","usage":{"input_tokens":397,"output_tokens":319,"cache_read_input_tokens":16202,"cache_creation_input_tokens":78070}}}
+{"type":"assistant","sessionId":"fixture-session","cwd":"/Users/fixture/proj","message":{"role":"assistant","model":"claude-opus-4-8","stop_reason":"end_turn","usage":{"input_tokens":6621,"output_tokens":644,"cache_read_input_tokens":16202,"cache_creation_input_tokens":6824}}}
+{"type":"system","subtype":"turn_duration","durationMs":35709,"sessionId":"fixture-session"}

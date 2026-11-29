@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Query Masko Desktop's canonical local developer timeline."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+
+DEFAULT_DIRECTORY = Path(os.environ.get(
+    "MASKO_TIMELINE_DIRECTORY",
+    Path.home() / "Library" / "Application Support" / "masko-agent",
+))
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description=__doc__)
+    result.add_argument("--file", type=Path, help="Read one explicit JSONL file.")
+    result.add_argument("--latest", action="store_true", help="Read the newest canonical timeline file (default).")
+    result.add_argument("--app", help="Filter by app_id.")
+    result.add_argument("--surface", help="Filter by surface id or app:surface[:instance].")
+    result.add_argument("--presentation", help="Filter by one surface_presentation_id lifecycle.")
+    result.add_argument("--trace", help="Filter by trace_id.")
+    result.add_argument("--run", help="Filter by run_id.")
+    result.add_argument("--operation", help="Filter by operation_id.")
+    result.add_argument("--request", help="Filter by request_id.")
+    result.add_argument("--reason", help="Filter by canonical reason.")
+    result.add_argument("--outcome", choices=["success", "failure", "rejected", "cancelled", "timeout"])
+    result.add_argument("--kind", help="Comma-separated event domains, such as surface,focus,command.")
+    result.add_argument("--event", action="append", help="Filter by exact canonical event name. Repeatable.")
+    result.add_argument("--around", help="Show ten records before and after one event_id.")
+    result.add_argument("--from", dest="from_time", help="Inclusive ISO timestamp or HH:MM:SS.")
+    result.add_argument("--to", dest="to_time", help="Inclusive ISO timestamp or HH:MM:SS.")
+    result.add_argument("--level", choices=["core", "detail", "diagnostic"], default="detail")
+    result.add_argument("--format", choices=["table", "json"], default="table")
+    result.add_argument("--limit", type=int, default=500)
+    return result
+
+
+def timeline_files(arguments: argparse.Namespace) -> list[Path]:
+    if arguments.file:
+        return [arguments.file.expanduser()]
+    candidates = [
+        path
+        for path in DEFAULT_DIRECTORY.glob("timeline-*.jsonl")
+        if path.is_file()
+    ]
+    if not candidates:
+        raise SystemExit(f"No canonical timeline files found in {DEFAULT_DIRECTORY}")
+    current = max(candidates, key=lambda path: path.stat().st_mtime)
+    rotations = [
+        current.with_name(f"{current.name}.{index}")
+        for index in range(20, 0, -1)
+        if current.with_name(f"{current.name}.{index}").is_file()
+    ]
+    return rotations + [current]
+
+
+def load(paths: Iterable[Path]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for path in paths:
+        if not path.exists():
+            raise SystemExit(f"Timeline file does not exist: {path}")
+        with path.open("r", encoding="utf-8") as stream:
+            for number, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except json.JSONDecodeError as error:
+                    print(f"warning: skipped malformed line {path.name}:{number}: {error}", file=sys.stderr)
+                    continue
+                if isinstance(value, dict):
+                    rows.append(value)
+    return rows
+
+
+LEVELS = {"core": 0, "detail": 1, "diagnostic": 2}
+
+
+def time_value(raw: str | None, row_ts: str) -> datetime | None:
+    if not raw:
+        return None
+    if "T" in raw:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    row_date = datetime.fromisoformat(row_ts.replace("Z", "+00:00"))
+    parsed = datetime.strptime(raw, "%H:%M:%S").time()
+    return datetime.combine(row_date.date(), parsed, tzinfo=row_date.tzinfo or timezone.utc)
+
+
+def subject(row: dict[str, Any]) -> str:
+    app = row.get("app_id")
+    surface = row.get("surface_id")
+    instance = row.get("surface_instance_id")
+    if app and surface:
+        return ":".join(str(value) for value in (app, surface, instance) if value)
+    for key in ("mascot_id", "agent_session_id", "request_id", "playback_id"):
+        if row.get(key):
+            return str(row[key])
+    details = row.get("details") or {}
+    return str(details.get("identity") or details.get("command") or "-")
+
+
+def selected(rows: list[dict[str, Any]], arguments: argparse.Namespace) -> list[dict[str, Any]]:
+    if arguments.around:
+        index = next((i for i, row in enumerate(rows) if row.get("event_id") == arguments.around), None)
+        if index is None:
+            return []
+        rows = rows[max(0, index - 10) : index + 11]
+
+    kinds = set(arguments.kind.split(",")) if arguments.kind else set()
+    events = set(arguments.event or [])
+    maximum_level = LEVELS[arguments.level]
+    output: list[dict[str, Any]] = []
+    for row in rows:
+        event = str(row.get("event", ""))
+        if LEVELS.get(str(row.get("level", "core")), 0) > maximum_level:
+            continue
+        if arguments.app and row.get("app_id") != arguments.app:
+            continue
+        if arguments.surface:
+            target = subject(row)
+            if arguments.surface not in (row.get("surface_id"), target):
+                continue
+        if arguments.presentation and row.get("surface_presentation_id") != arguments.presentation:
+            continue
+        if arguments.trace and row.get("trace_id") != arguments.trace:
+            continue
+        if arguments.run and row.get("run_id") != arguments.run:
+            continue
+        if arguments.operation and row.get("operation_id") != arguments.operation:
+            continue
+        if arguments.request and row.get("request_id") != arguments.request:
+            continue
+        if arguments.reason and row.get("reason") != arguments.reason:
+            continue
+        if arguments.outcome and row.get("outcome") != arguments.outcome:
+            continue
+        if kinds and event.split(".", 1)[0] not in kinds:
+            continue
+        if events and event not in events:
+            continue
+        row_ts = str(row.get("ts", ""))
+        try:
+            timestamp = datetime.fromisoformat(row_ts.replace("Z", "+00:00"))
+            lower = time_value(arguments.from_time, row_ts)
+            upper = time_value(arguments.to_time, row_ts)
+        except ValueError as error:
+            raise SystemExit(f"Invalid timestamp filter: {error}") from error
+        if lower and timestamp < lower:
+            continue
+        if upper and timestamp > upper:
+            continue
+        output.append(row)
+    limit = max(0, arguments.limit)
+    return output[-limit:] if limit else []
+
+
+def render_json(rows: Iterable[dict[str, Any]]) -> None:
+    for row in rows:
+        print(json.dumps(row, ensure_ascii=False, sort_keys=True))
+
+
+def render_table(rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        return
+    previous_ms: int | None = None
+    previous_run: str | None = None
+    print(f"{'TIME (UTC)':<16} {'+DELTA':>7}  {'DOMAIN':<12} {'EVENT':<34} {'OUTCOME':<10} SUBJECT")
+    for row in rows:
+        timestamp = str(row.get("ts", ""))
+        display_time = timestamp[11:23] if len(timestamp) >= 23 else timestamp
+        monotonic = row.get("monotonic_ms")
+        run = str(row.get("run_id", ""))
+        delta = "-"
+        if isinstance(monotonic, int):
+            delta = "0" if previous_ms is None or run != previous_run else str(monotonic - previous_ms)
+            previous_ms = monotonic
+            previous_run = run
+        event = str(row.get("event", "-"))
+        domain = event.split(".", 1)[0]
+        outcome = str(row.get("outcome", "-"))
+        reason = row.get("reason")
+        suffix = f" reason={reason}" if reason else ""
+        print(f"{display_time:<16} {delta:>7}  {domain:<12} {event:<34} {outcome:<10} {subject(row)}{suffix}")
+
+
+def main() -> None:
+    arguments = parser().parse_args()
+    paths = timeline_files(arguments)
+    rows = selected(load(paths), arguments)
+    if arguments.format == "json":
+        render_json(rows)
+    else:
+        render_table(rows)
+
+
+if __name__ == "__main__":
+    main()

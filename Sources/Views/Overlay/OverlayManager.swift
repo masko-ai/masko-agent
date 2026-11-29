@@ -17,1356 +17,1187 @@ final class TransparentHostingController<Content: View>: NSHostingController<Con
 @MainActor
 @Observable
 final class OverlayManager {
-    private static let hasActivatedMascotKey = "hasActivatedMascot"
-    private static let minMascotSide: CGFloat = 50
-    private static let defaultInset: CGFloat = 40
     private(set) var isOverlayActive = false
-    private(set) var currentURL: URL?
     private(set) var currentConfig: MaskoAnimationConfig?
-    private(set) var currentStateMachine: OverlayStateMachine?
-    private var panel: OverlayPanel?           // Mascot video — fixed size
-    private var statsPanel: OverlayPanel?      // Stats/debug — fixed directly above mascot
-    private var permissionPanel: OverlayPanel? // Permission prompts — smart-positioned
-    private var permissionHUDConfig = PermissionHUDConfig()
-    private var workspaceObservers: [NSObjectProtocol] = []
+    /// Sets a canvas input for the agent-driven moves (walk, point, play).
+    var onDirectorInput: ((String, Bool, Double?) -> Void)?
+    private var directorStorage: MascotDirector?
+    private var visitorStorage: MascotVisitorPresenter?
+
+    /// Shows other mascots visiting with a message.
+    var visitor: MascotVisitorPresenter {
+        if let visitorStorage { return visitorStorage }
+        let made = MascotVisitorPresenter(resident: { [weak self] in
+            self?.panel?.isVisible == true ? self?.panel?.frame : nil
+        })
+        visitorStorage = made
+        return made
+    }
+    /// The player runtime playing the desk mascot.
+    private(set) var currentRuntime: MascotPlayerRuntime?
+    var onMascotPlacementChangedForMaskoApps: (() -> Void)?
+    /// The player finished the reactions these one-off requests asked for.
+    var onMascotReactionsFinished: ((Set<String>) -> Void)?
+    /// A link refresh found a new release of the mascot on the desk.
+    var onMascotReleaseAvailable: (() -> Void)?
+    /// Hides the Size level's drag handle after this long without a drag.
+    static let resizeHandleIdleSeconds: Double = 8
+    private var resizeHandleHideTask: Task<Void, Never>?
+    private var mascotFrameObservers: [NSObjectProtocol] = []
+    /// The mascot panel's player stage, while the panel shows one.
+    @ObservationIgnored private var installedPlayerOverlayModel: MascotPlayerOverlayModel?
+    var onPersistentMascotRuntimeCommitted: ((MaskoAnimationConfig) -> Void)?
+    var persistentMascotAnalyticsIdentity: ((MaskoAnimationConfig) -> MascotAnalyticsIdentity?)?
+
+    private var mascotPanelSet: MascotOverlayPanelSet?
+    private var panel: OverlayPanel? { mascotPanelSet?.mascotPanel }           // Mascot video, fixed size
+    private var permissionPanel: OverlayPanel? { mascotPanelSet?.permissionPanel } // Permission prompts, smart-positioned
+    private let observerBag = OverlayObserverBag()
+
+    var currentMascotFrameForApps: NSRect? {
+        panel?.mascotPlacementScreenFrame
+    }
+
+    /// Host-rendered space participation uses the physical shared-host
+    /// frame. The mascot frame is only a startup fallback before that child
+    /// panel exists.
+    private var activeMascotOverlayHostFrame: NSRect? {
+        Self.mascotOverlayHostFrame(
+            overlayHostFrame: visibleFrame(of: mascotPanelSet?.overlayHostPanel),
+            mascotFrame: currentMascotFrameForApps
+        )
+    }
+
+    static func mascotOverlayHostFrame(
+        overlayHostFrame: NSRect?,
+        mascotFrame: NSRect?
+    ) -> NSRect? {
+        overlayHostFrame ?? mascotFrame
+    }
+
+    var currentSurfaceParticipants: [MaskoSurfaceParticipant] {
+        var participantsByID: [String: MaskoSurfaceParticipant] = [:]
+        func mount(_ participation: MaskoSurfaceParticipation?, in frame: NSRect?) {
+            guard let participation, let frame else { return }
+            participantsByID[participation.id] = participation.participant(frame: frame)
+        }
+        mount(displayState.statsSurfaceParticipation, in: activeNativeStatsFrame)
+        mount(
+            snoozeToastPresenter.surfaceParticipation,
+            in: snoozeToastPresenter.surfaceFrame
+        )
+        if let frame = visibleFrame(of: permissionPanel) {
+            for participation in installedControlContext?.surfaceParticipations ?? [] {
+                mount(participation, in: frame)
+            }
+        }
+        if let frame = activeMascotOverlayHostFrame {
+            for participation in installedControlContext?.overlayStore.hostSurfaceParticipations ?? [] {
+                mount(participation, in: frame)
+            }
+        }
+        // Expanded UI rehosts the same logical interaction surface in another
+        // panel. Mounting it last changes geometry without creating a second
+        // participant, shortcut route, or arbitration identity.
+        mount(
+            presentationCoordinator?.rehostedSurfaceParticipation,
+            in: activeExpandedPanel?.frame
+        )
+        return participantsByID.values.sorted { $0.id < $1.id }
+    }
+
+    private func visibleFrame(of panel: NSPanel?) -> NSRect? {
+        guard let panel, panel.isVisible else { return nil }
+        return panel.frame
+    }
 
     // Overlay enabled/disabled (notification-only mode)
     // Stored property so @Observable can track it for SwiftUI reactivity
-    private(set) var isOverlayEnabled: Bool = UserDefaults.standard.bool(forKey: "overlay_enabled")
+    private(set) var isOverlayEnabled: Bool = preferences.isOverlayEnabled
 
     var hasEverActivatedMascot: Bool {
-        UserDefaults.standard.bool(forKey: Self.hasActivatedMascotKey)
+        Self.preferences.hasActivatedMascot
     }
 
     static func startupMascotConfig(from mascots: [SavedMascot]) -> MaskoAnimationConfig? {
-        if let clippy = mascots.first(where: { $0.templateSlug == "clippy" }) {
-            return clippy.config
+        if let ko = mascots.first(where: {
+            $0.isAllowedLibraryMascot &&
+                KoMascotIdentity.matches(
+                    listingId: $0.listingId,
+                    slug: $0.templateSlug,
+                    visibleName: $0.config.name,
+                    publicCanvasId: $0.publicCanvasId
+                )
+        }) {
+            return ko.config
         }
-        if let first = mascots.first {
+        if let first = mascots.first(where: { $0.isAllowedLibraryMascot }) {
             return first.config
         }
-        return MascotStore.loadBundledConfig(named: "clippy")
+        return nil
     }
 
-    // Snooze state
-    private(set) var isSnoozed = false
-    private(set) var snoozeEndDate: Date?
-    private var snoozeTimer: Timer?
-    private var snoozedConfig: MaskoAnimationConfig?
+    var isSnoozed: Bool {
+        snoozeCoordinator?.isSnoozed ?? false
+    }
 
-    // Context menu panel
-    private var contextPanel: ContextMenuPanel?
+    var snoozeEndDate: Date? {
+        snoozeCoordinator?.snoozeEndDate
+    }
 
-    // Expanded permission panel (fullscreen-style, triggered by Cmd+P)
-    private var expandedPanel: NSPanel?
+    private static let preferences = MascotOverlayPreferences()
+    private let resizeState = MascotOverlayResizeState(preferences: OverlayManager.preferences)
+    private let displayState = MascotOverlayDisplayState(preferences: OverlayManager.preferences)
+    var onSurfaceParticipationChanged: (() -> Void)? {
+        get { displayState.onSurfaceParticipationChanged }
+        set {
+            displayState.onSurfaceParticipationChanged = newValue
+            snoozeToastPresenter.onSurfaceParticipationChanged = newValue
+        }
+    }
 
-    // Auto-hide when no Claude Code sessions are active
-    private(set) var isAutoHideEnabled: Bool = UserDefaults.standard.object(forKey: "auto_hide_no_sessions") != nil
-        ? UserDefaults.standard.bool(forKey: "auto_hide_no_sessions")
-        : false  // Default off
-    private(set) var isAutoHidden = false
-    private var autoHideTimer: Timer?
-    private(set) var autoHideDelay: TimeInterval = {
-        let saved = UserDefaults.standard.double(forKey: "auto_hide_delay")
-        return saved >= 0 && UserDefaults.standard.object(forKey: "auto_hide_delay") != nil ? saved : 15
-    }()
+    // The idle stats pill always auto-hides (not user-toggleable). The delay
+    // comes from the saved overlay preference, 15 s by default.
+    let autoHideDelay: TimeInterval = preferences.autoHideDelay
 
-    // Coalescing flag for HUD repositioning — prevents recursive layout cycles
-    private var hudRepositionScheduled = false
+    // Control dependencies are installed once by the app shell before overlay
+    // surfaces are exposed back to AppStore.
+    @ObservationIgnored private(set) var installedControlContext: OverlayControlContext?
+    private var presentationCoordinator: OverlayPresentationCoordinator?
+    private var movementCoordinator: MascotOverlayMovementCoordinator?
+    private var modeLifecycleCoordinator: MascotOverlayModeLifecycleCoordinator?
+    private var snoozeCoordinator: MascotOverlaySnoozeCoordinator?
+    private let snoozeToastPresenter = MascotOverlaySnoozeToastPresenter()
+    private var permissionInputCoordinator: MascotPermissionInputCoordinator?
+    private var permissionPanelLifecycleCoordinator: MascotPermissionPanelLifecycleCoordinator?
+    private var statsAutoHide: MascotStatsAutoHide?
+    private var hudLayout: MascotHUDLayout?
+    private var observerCoordinator: MascotOverlayObserverCoordinator?
+    private var panelInteractionCoordinator: MascotOverlayPanelInteractionCoordinator?
+    @ObservationIgnored private var activationEffectsCoordinator: MascotOverlayActivationEffectsCoordinator?
+    private var panelInstallCoordinator: MascotOverlayPanelInstallCoordinator?
+    private var runtimeControlCoordinator: MascotOverlayRuntimeControlCoordinator?
+    private var launchCommitter: MascotLaunchCommitter?
+    private var cachedMascotLauncher: MascotLauncher?
+    private var panelBuilder: MascotPanelBuilder?
+    private var panelRoutingCoordinator: MascotOverlayPanelRoutingCoordinator?
 
-    // Stores passed from AppStore for overlay display
-    // Non-optional with defaults — avoids @Environment crash when overlay renders before stores are set
-    var sessionStore: SessionStore = SessionStore()
-    var eventStore: EventStore = EventStore()
-    var pendingPermissionStore: PendingPermissionStore = PendingPermissionStore()
-    var hotkeyManager: GlobalHotkeyManager = GlobalHotkeyManager()
-    var sessionSwitcherStore: SessionSwitcherStore = SessionSwitcherStore()
-    var sessionFinishedStore: SessionFinishedStore = SessionFinishedStore()
+    func installControlContext(_ context: OverlayControlContext) {
+        installedControlContext = context
+        displayState.onStatsGeometryChanged = { [weak self] in
+            guard let self else { return }
+            self.scheduleHUDReposition()
+            self.onSurfaceParticipationChanged?()
+        }
+    }
+
+    private var requiredControlContext: OverlayControlContext {
+        guard let installedControlContext else {
+            preconditionFailure("Overlay control context must be installed before overlay runtime use")
+        }
+        return installedControlContext
+    }
+
+    private var controlSessionSurface: ControlSessionSurface {
+        requiredControlContext.controlSessionSurface
+    }
+
+    private var controlInteractionSurface: ControlInteractionSurface {
+        requiredControlContext.controlInteractionSurface
+    }
+
+    private var controlFocusSurface: ControlFocusSurface {
+        requiredControlContext.controlFocusSurface
+    }
+
+    private var hotkeyManager: GlobalHotkeyManager {
+        requiredControlContext.hotkeyManager
+    }
+
+    private var sessionSwitcherStore: SessionSwitcherStore {
+        requiredControlContext.sessionSwitcherStore
+    }
+
+    private var interactionObserver: MascotInteractionObserver? {
+        requiredControlContext.interactionObserver
+    }
+
+    var overlayPresentationSurface: OverlayPresentationSurface {
+        ensurePresentationCoordinator()
+    }
+
+    var mascotOverlayRuntimeSurface: MascotOverlayRuntimeSurface {
+        ensureRuntimeControlCoordinator()
+    }
+
+    var mascotOverlayPlacementSurface: MascotOverlayPlacementSurface {
+        ensureMovementCoordinator()
+    }
+
+    private var activeExpandedPanel: NSPanel? {
+        presentationCoordinator?.expandedPanel
+    }
+
+    private var activeNativeStatsFrame: NSRect? {
+        guard isOverlayActive,
+              displayState.isStatsVisible,
+              !displayState.isStatsAutoHidden else {
+            return nil
+        }
+        if let hostFrame = visibleFrame(
+            of: mascotPanelSet?.overlayHostPanel
+        ) {
+            return MascotOverlayGeometry.statsScreenFrame(
+                hostFrame: hostFrame,
+                statsHeight: displayState.statsContentSize.height
+            )
+        }
+        guard let mascotFrame = panel?.frame else { return nil }
+        return MascotOverlayPanelLayoutPolicy.statsRect(
+            mascotRect: mascotFrame,
+            fittingSize: displayState.statsContentSize
+        )
+    }
+
+    private var isExpandedPresentationActive: Bool {
+        presentationCoordinator?.isExpandedInteractionActive ?? false
+    }
+
+    private func ensurePresentationCoordinator() -> OverlayPresentationCoordinator {
+        if let presentationCoordinator {
+            return presentationCoordinator
+        }
+        let coordinator = OverlayPresentationCoordinator(
+            controlContext: requiredControlContext,
+            host: self,
+            expandedPresenter: OverlayExpandedRequestPresenter()
+        )
+        presentationCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensureMovementCoordinator() -> MascotOverlayMovementCoordinator {
+        if let movementCoordinator {
+            return movementCoordinator
+        }
+        let coordinator = MascotOverlayMovementCoordinator(
+            panel: { [weak self] in self?.panel },
+            runtime: { [weak self] in self?.currentRuntime },
+            currentSizePixels: { [weak self] in self?.currentSizePixels ?? OverlaySize.medium.rawValue },
+            savePosition: { [weak self] in
+                self?.saveMascotOrigin()
+            },
+            scheduleHUDReposition: { [weak self] in self?.scheduleHUDReposition() },
+            notifyPlacementChanged: { [weak self] in self?.onMascotPlacementChangedForMaskoApps?() }
+        )
+        movementCoordinator = coordinator
+        return coordinator
+    }
+
+    /// Takes the mascot off the desk. `clearConfig` also forgets the saved
+    /// mascot, so the next launch does not restore it.
+    private func teardown(clearConfig: Bool) {
+        statsAutoHide?.reset()
+        observerBag.removeAll()
+        presentationCoordinator?.dismissExpandedRequest()
+        presentationCoordinator?.dismissSessionSwitcher()
+        permissionInputCoordinator?.removeHandlers()
+        // Snooze, close and mode switches stop the player for good; waking
+        // builds a new one from the cached files.
+        destroyPlayerOverlay()
+        mascotPanelSet?.close()
+        mascotPanelSet = nil
+        currentRuntime?.tearDown()
+        currentConfig = nil
+        currentRuntime = nil
+        movementCoordinator?.stopPhysics()
+        isOverlayActive = false
+        AnalyticsService.shared.stopMascotVisibility(reason: "overlay_inactive")
+        ensureActivationEffectsCoordinator().runtimeDidTeardown()
+        if clearConfig {
+            Self.preferences.clearOverlayRestoreState()
+        }
+    }
+
+    private func ensureModeLifecycleCoordinator() -> MascotOverlayModeLifecycleCoordinator {
+        if let modeLifecycleCoordinator {
+            return modeLifecycleCoordinator
+        }
+        let coordinator = MascotOverlayModeLifecycleCoordinator(host: self)
+        modeLifecycleCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensureSnoozeCoordinator() -> MascotOverlaySnoozeCoordinator {
+        if let snoozeCoordinator {
+            return snoozeCoordinator
+        }
+        let coordinator = MascotOverlaySnoozeCoordinator(
+            isActive: { [weak self] in self?.isOverlayActive ?? false },
+            isEnabled: { [weak self] in self?.isOverlayEnabled ?? false },
+            currentConfig: { [weak self] in self?.currentConfig },
+            showToast: { [weak self] minutes in
+                guard let self, let panel else { return }
+                snoozeToastPresenter.show(minutes: minutes, attachedTo: panel)
+            },
+            hideOverlay: { [weak self] clearConfig in
+                self?.teardown(clearConfig: clearConfig)
+            },
+            showConfigOverlay: { [weak self] config in
+                self?.showOverlayWithConfig(config, reason: "snooze_restore")
+            }
+        )
+        snoozeCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensurePermissionInputCoordinator() -> MascotPermissionInputCoordinator {
+        if let permissionInputCoordinator {
+            return permissionInputCoordinator
+        }
+        let coordinator = MascotPermissionInputCoordinator(surface: controlInteractionSurface)
+        permissionInputCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensurePermissionPanelLifecycleCoordinator() -> MascotPermissionPanelLifecycleCoordinator {
+        if let permissionPanelLifecycleCoordinator {
+            return permissionPanelLifecycleCoordinator
+        }
+        let coordinator = MascotPermissionPanelLifecycleCoordinator(
+            host: self,
+            inputCoordinator: ensurePermissionInputCoordinator()
+        )
+        permissionPanelLifecycleCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensureStatsAutoHide() -> MascotStatsAutoHide {
+        if let statsAutoHide {
+            return statsAutoHide
+        }
+        // The idle stats pill always auto-hides when no session works; this
+        // is intentionally not user-configurable.
+        let autoHide = MascotStatsAutoHide(
+            displayState: displayState,
+            isOverlayActive: { [weak self] in
+                self?.isOverlayActive ?? false
+            }
+        )
+        statsAutoHide = autoHide
+        return autoHide
+    }
+
+    private func ensureHUDLayout() -> MascotHUDLayout {
+        if let hudLayout {
+            return hudLayout
+        }
+        let layout = MascotHUDLayout(host: self, preferences: Self.preferences)
+        hudLayout = layout
+        return layout
+    }
+
+    private func ensureObserverCoordinator() -> MascotOverlayObserverCoordinator {
+        if let observerCoordinator {
+            return observerCoordinator
+        }
+        let coordinator = MascotOverlayObserverCoordinator(
+            savePosition: { [weak self] in
+                self?.saveMascotOrigin()
+            },
+            currentScreen: { [weak self] in self?.panel?.screen },
+            redelegatePanels: { [weak self] screen in self?.ensurePanelRoutingCoordinator().redelegatePanels(to: screen) },
+            reassertPanels: { [weak self] in self?.ensurePanelRoutingCoordinator().reassertPanels() },
+            scheduleHUDReposition: { [weak self] in self?.scheduleHUDReposition() },
+            refreshPhysicsBounds: { [weak self] in self?.movementCoordinator?.refreshScreenBounds() },
+            notifyPlacementChanged: { [weak self] in self?.onMascotPlacementChangedForMaskoApps?() },
+            observerBag: observerBag
+        )
+        observerCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensurePanelInteractionCoordinator() -> MascotOverlayPanelInteractionCoordinator {
+        if let panelInteractionCoordinator {
+            return panelInteractionCoordinator
+        }
+        let coordinator = MascotOverlayPanelInteractionCoordinator(
+            openQuickActions: { [weak self] _ in
+                self?.toggleQuickActionsFromRightClick()
+            },
+            installOriginProvider: { [weak self] provider in self?.interactionObserver?.originProvider = provider },
+            installHoverContextProvider: { [weak self] provider in
+                self?.interactionObserver?.hoverContextProvider = provider
+            },
+            beginMovementDrag: { [weak self] in self?.ensureMovementCoordinator().beginDrag() },
+            notifyDragBegan: { [weak self] in self?.interactionObserver?.dragBegan() },
+            endMovementDrag: { [weak self] origin, intent in
+                self?.ensureMovementCoordinator().endDrag(at: origin, releaseIntent: intent)
+            },
+            notifyDragEnded: { [weak self] origin in
+                let releaseIntent = self?.interactionObserver?.dragEnded(at: origin) ?? .place
+                self?.onMascotPlacementChangedForMaskoApps?()
+                return releaseIntent
+            },
+            notifyMouseDownRejected: { [weak self] in self?.interactionObserver?.mouseDownRejected() }
+        )
+        panelInteractionCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensureActivationEffectsCoordinator() -> MascotOverlayActivationEffectsCoordinator {
+        if let activationEffectsCoordinator {
+            return activationEffectsCoordinator
+        }
+        let coordinator = MascotOverlayActivationEffectsCoordinator(
+            persistentMascotIdentity: { [weak self] config in
+                self?.persistentMascotAnalyticsIdentity?(config)
+            },
+            persistConfig: { data in
+                OverlayManager.preferences.overlayConfigData = data
+            }
+        )
+        activationEffectsCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensurePanelInstallCoordinator() -> MascotOverlayPanelInstallCoordinator {
+        if let panelInstallCoordinator {
+            return panelInstallCoordinator
+        }
+        let coordinator = MascotOverlayPanelInstallCoordinator(
+            delegateWindow: { [weak self] panel in
+                SkyLightOperator.shared.delegateWindow(panel)
+            }
+        )
+        panelInstallCoordinator = coordinator
+        return coordinator
+    }
+
+    /// Saves where the mascot panel is, for the next launch.
+    private func saveMascotOrigin() {
+        guard let panel else { return }
+        let origin = panel.frame.origin
+        #if DEBUG
+        PerfMonitor.shared.measure(.savePosition, threshold: 8) {
+            Self.preferences.saveOrigin(origin)
+        }
+        #else
+        Self.preferences.saveOrigin(origin)
+        #endif
+    }
+
+    /// The visible frame of the mascot's display, else the main display's.
+    private var mascotVisibleFrame: NSRect {
+        panel?.screen?.visibleFrame ?? MascotOverlayStartupPolicy.visibleFrame(containing: nil)
+    }
+
+    private func ensurePanelRoutingCoordinator() -> MascotOverlayPanelRoutingCoordinator {
+        if let panelRoutingCoordinator {
+            return panelRoutingCoordinator
+        }
+        let coordinator = MascotOverlayPanelRoutingCoordinator(
+            panelSet: { [weak self] in self?.mascotPanelSet },
+            additionalAppearancePanels: { [weak self] in
+                guard let self else { return [] }
+                return [self.activeExpandedPanel]
+            },
+            expandedPanel: { [weak self] in self?.activeExpandedPanel },
+            isExpandedPresentationActive: { [weak self] in self?.isExpandedPresentationActive ?? false }
+        )
+        panelRoutingCoordinator = coordinator
+        return coordinator
+    }
+
+    func applySurfaceDecisions(_ decisions: [MaskoSurfaceParticipantDecision]) {
+        installedControlContext?.overlayStore.applySurfaceDecisions(decisions)
+        snoozeToastPresenter.applySurfaceDecisions(decisions)
+        presentationCoordinator?.setExpandedRequestVisible(
+            installedControlContext?.surfaceDecisionStore.isVisible(
+                ControlInteractionSurface.interactionSurfaceDefinition.id
+            ) == true
+        )
+    }
+
+
+    private func ensureRuntimeControlCoordinator() -> MascotOverlayRuntimeControlCoordinator {
+        if let runtimeControlCoordinator {
+            return runtimeControlCoordinator
+        }
+        let coordinator = MascotOverlayRuntimeControlCoordinator(
+            runtime: { [weak self] in self?.currentRuntime },
+            config: { [weak self] in self?.currentConfig },
+            isAnySessionWorking: { [weak self] in self?.controlSessionSurface.isAnySessionWorking ?? false },
+            updateAutoHide: { [weak self] isWorking in self?.updateAutoHideState(isWorking: isWorking) }
+        )
+        runtimeControlCoordinator = coordinator
+        return coordinator
+    }
+
+    private func ensureLaunchCommitter() -> MascotLaunchCommitter {
+        if let launchCommitter {
+            return launchCommitter
+        }
+        let coordinator = MascotLaunchCommitter(
+            setPanelSet: { [weak self] panelSet in
+                self?.mascotPanelSet = panelSet
+            },
+            markActive: { [weak self] in
+                guard let self else { return }
+                self.isOverlayActive = true
+                if let config = self.currentConfig {
+                    AnalyticsService.shared.startMascotVisibility(
+                        name: config.name,
+                        reason: "overlay_active"
+                    )
+                }
+            },
+            applyAppearance: { [weak self] in self?.applyAppearanceToAllPanels() },
+            markActivated: {
+                OverlayManager.preferences.markMascotActivated()
+            },
+            installObservers: { [weak self] panel, includesHUDReposition in
+                self?.ensureObserverCoordinator().install(
+                    for: panel,
+                    includesHUDReposition: includesHUDReposition
+                )
+            },
+            scheduleRepair: { [weak self] panel in
+                // Next tick: the panel's frame settles after the commit.
+                DispatchQueue.main.async {
+                    Task { @MainActor [weak self, weak panel] in
+                        guard let self, let panel else { return }
+                        self.ensureMovementCoordinator().repairPanelIfNeeded(panel)
+                    }
+                }
+            }
+        )
+        launchCommitter = coordinator
+        return coordinator
+    }
+
+    private func ensurePanelBuilder() -> MascotPanelBuilder {
+        if let panelBuilder {
+            return panelBuilder
+        }
+        let builder = MascotPanelBuilder()
+        panelBuilder = builder
+        return builder
+    }
+
+    private func mascotLauncher() -> MascotLauncher {
+        if let cachedMascotLauncher {
+            return cachedMascotLauncher
+        }
+        let launcher = MascotLauncher(
+            surface: self,
+            panelBuilder: ensurePanelBuilder(),
+            startingShell: MascotStartingShell(),
+            didCommitRuntime: { [weak self] config in
+                self?.ensureActivationEffectsCoordinator().runtimeDidCommit(config: config)
+                self?.onPersistentMascotRuntimeCommitted?(config)
+            },
+            resizeState: resizeState,
+            displayState: displayState,
+            panelInstallCoordinator: ensurePanelInstallCoordinator(),
+            panelInteractionCoordinator: ensurePanelInteractionCoordinator(),
+            hudLayout: ensureHUDLayout(),
+            permissionPanelLifecycleCoordinator: ensurePermissionPanelLifecycleCoordinator()
+        )
+        cachedMascotLauncher = launcher
+        return launcher
+    }
+
+    /// The panel's player stage when the mascot panel shows it, so a release
+    /// update or a switch can play the new player under the old one; a new
+    /// stage otherwise.
+    func playerOverlayModel() -> (model: MascotPlayerOverlayModel, isInstalled: Bool) {
+        if let model = installedPlayerOverlayModel, let panel, model.stage.window === panel {
+            return (model, true)
+        }
+        destroyPlayerOverlay()
+        let model = MascotPlayerOverlayModel()
+        installedPlayerOverlayModel = model
+        return (model, false)
+    }
+
+    private func destroyPlayerOverlay() {
+        installedPlayerOverlayModel?.destroy()
+        installedPlayerOverlayModel = nil
+    }
+
+    /// Connects a committed player to the arbiter and the app. It gets the
+    /// values the arbiter holds now, so it starts in the pose of the moment.
+    private func attachRuntime(_ runtime: MascotPlayerRuntime) {
+        runtime.onReactionFinished = { [weak self] requestIds in
+            self?.onMascotReactionsFinished?(requestIds)
+        }
+        runtime.onNewRelease = { [weak self] in
+            self?.onMascotReleaseAvailable?()
+        }
+        ensureRuntimeControlCoordinator().runtimeDidAttach(runtime)
+    }
+
+    private func reusableMascotPanelSet() -> MascotOverlayPanelSet? {
+        guard let panelSet = mascotPanelSet,
+              panelSet.mascotPanel != nil,
+              panelSet.permissionPanel != nil else {
+            return nil
+        }
+        return panelSet
+    }
+
+    private func prepareRuntimeSwap() {
+        statsAutoHide?.reset()
+        observerBag.removeAll()
+        presentationCoordinator?.dismissExpandedRequest()
+        presentationCoordinator?.dismissSessionSwitcher()
+        permissionInputCoordinator?.removeHandlers()
+        movementCoordinator?.stopPhysics()
+        panel?.onMascotPlacementFrameChanged = nil
+        // A player stays on screen until the next one shows its first frame.
+        currentRuntime?.tearDown()
+        currentRuntime = nil
+    }
+
+    /// A right-click on the mascot or its stats pill toggles the quick
+    /// actions dial, through the same open path as the double tap,
+    /// reported as `right_click`. With the dial open, it closes it.
+    private func toggleQuickActionsFromRightClick() {
+        if requiredControlContext.appMenuStore.isActive {
+            hotkeyManager.onSurfaceCommand?(.exit)
+            return
+        }
+        if let openRequest = requiredControlContext.appMenuStore.onOpenRequest {
+            openRequest(.rightClick)
+        } else {
+            hotkeyManager.onAppMenuOpen?()
+        }
+    }
+
+    /// Reposition the mascot panel based on a high-level placement preference.
+    ///
+    /// App-originated placement enters through `MascotContext.place` and
+    /// then this control surface. The overlay resolves the preference against
+    /// the active screen; ``PhysicsEngine`` owns the actual position update.
+    ///
+    /// - Parameters:
+    ///   - preference: Spatial intent, e.g. `.topRight` or `.stayVisible`.
+    ///   - animated: Animate the transition. Default `true`.
+    /// Moves the mascot for agents (walk, glide, point).
+    var director: MascotDirector {
+        if let directorStorage { return directorStorage }
+        let made = MascotDirector(
+            frame: { [weak self] in self?.panel?.frame },
+            // The player's own canvas, so the director walks by the release that plays.
+            config: { [weak self] in self?.currentPlayerRuntime?.prepared.config ?? self?.currentConfig },
+            glide: { [weak self] origin, duration in
+                self?.ensureMovementCoordinator().glide(toOrigin: origin, duration: duration)
+            },
+            setInput: { [weak self] name, value, speed in self?.onDirectorInput?(name, value, speed) },
+            pose: { [weak self] in self?.currentPlayerRuntime?.currentPose }
+        )
+        directorStorage = made
+        return made
+    }
+
+    private var motionDebugStorage: MotionDebugOverlay?
+
+    /// Shows or hides the motion debug view over the mascot.
+    func setMotionDebug(_ shown: Bool) {
+        if !shown {
+            motionDebugStorage?.hide()
+            motionDebugStorage = nil
+            return
+        }
+        if motionDebugStorage == nil {
+            motionDebugStorage = MotionDebugOverlay(
+                mascotFrame: { [weak self] in self?.panel?.frame },
+                clock: { [weak self] in self?.currentPlayerRuntime?.clipClock },
+                fit: { [weak self] in self?.directorStorage?.lastFit }
+            )
+        }
+        motionDebugStorage?.show()
+    }
+
+    func placeMascot(_ preference: MascotPlacementPreference, animated: Bool = true) {
+        ensureMovementCoordinator().placeMascot(preference, animated: animated)
+    }
 
     var currentSizePixels: Int {
         get {
-            let saved = UserDefaults.standard.integer(forKey: "overlay_size")
-            return saved > 0 ? saved : OverlaySize.medium.rawValue
+            resizeState.sizePixels
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: "overlay_size")
-            resizePanelToPixels(newValue)
+            resizeState.setPersistentSize(newValue)
+            // The stats/radial host is an AppKit child window. Resizing the
+            // parent asynchronously while also assigning the child's absolute
+            // final frame lets AppKit apply the parent's animated delta a
+            // second time, which slowly moves the stats pill away from the
+            // mascot. Commit the related window frames atomically.
+            ensureHUDLayout().resizeMascot(to: newValue, animated: false)
+            syncOverlayHostPanelToMascot()
+            onMascotPlacementChangedForMaskoApps?()
         }
     }
 
-    func showOverlay(url: URL) {
-        guard isOverlayEnabled else { return }
-        // If same URL already active, just re-assert
-        if panel != nil, currentURL == url {
-            reassertPanel()
-            isOverlayActive = true
-            return
+    /// Keep the shared overlay-host panel (radial menu / breathing dial) sized
+    /// to and centered on the mascot as it resizes, so the ring keeps wrapping
+    /// the mascot instead of staying at its build-time size. The SwiftUI ring
+    /// inside recomputes from `resizeState`; this resizes the host WINDOW to
+    /// match so the grown ring is not clipped or off-center.
+    private func syncOverlayHostPanelToMascot() {
+        guard let panelSet = mascotPanelSet,
+              let mascotPanel = panelSet.mascotPanel,
+              let hostPanel = panelSet.overlayHostPanel else { return }
+        let rect = MascotOverlayGeometry.hostFrame(mascotFrame: mascotPanel.frame).integral
+        guard hostPanel.frame != rect else { return }
+        hostPanel.setFrame(rect, display: true, animate: false)
+    }
+
+    /// The host is a child window, so AppKit moves it with the mascot, but a
+    /// resize that changes the mascot's origin can leave it offset (the stats
+    /// pill and dial then sit beside the mascot, not above and around it).
+    /// Re-center it after every move or resize of the mascot window.
+    private func observeMascotFrameForOverlayHost() {
+        for observer in mascotFrameObservers { NotificationCenter.default.removeObserver(observer) }
+        mascotFrameObservers = []
+        guard let panel else { return }
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            mascotFrameObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncOverlayHostPanelToMascot() }
+                // A grab or release resizes the mascot and then puts its
+                // child windows back where they were, host included
+                // (`OverlayPanel.setPresentationFrame`), which undoes the sync
+                // above. Center it again once that has run.
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated { self?.syncOverlayHostPanelToMascot() }
+                }
+            })
         }
+        syncOverlayHostPanelToMascot()
+    }
 
-        // Close existing
-        hideOverlay()
+    /// Quick actions > Size: show the drag handle on the mascot next to the
+    /// preset sizes. Each drag resizes live and saves the size at release.
+    /// The handle hides when a preset is picked or after a few seconds
+    /// without a drag; the mascot can still be moved while it shows.
+    func showMascotResizeHandle() {
+        resizeState.startResizeMode()
+        wireResizeHandle()
+        scheduleResizeHandleHide()
+    }
 
-        let px = currentSizePixels
-        let screenFrame = NSScreen.main?.visibleFrame ?? .zero
+    func stopMascotResizeMode() {
+        resizeHandleHideTask?.cancel()
+        resizeHandleHideTask = nil
+        resizeState.stopResizeMode()
+        panel?.setResizeHandleHitTestingEnabled(false)
+    }
 
-        let savedX = UserDefaults.standard.double(forKey: "overlay_x")
-        let savedY = UserDefaults.standard.double(forKey: "overlay_y")
-        let rect = Self.startingMascotRect(
-            savedX: savedX,
-            savedY: savedY,
-            sidePixels: px,
-            screenFrame: screenFrame
-        )
-        let newPanel = OverlayPanel(contentRect: rect)
-
-        let view = OverlayMascotView(
-            url: url,
-            onClose: { [weak self] in self?.hideOverlay() },
-            onResize: { [weak self] newSize in self?.currentSizePixels = newSize.rawValue },
-            onDragResize: { [weak self] size in self?.resizePanelLive(size) },
-            onDragResizeEnd: { [weak self] size in self?.currentSizePixels = size },
-            onSnooze: { [weak self] minutes in self?.snooze(minutes: minutes) }
-        )
-
-        let controller = TransparentHostingController(rootView: view)
-        controller.sizingOptions = []
-        newPanel.contentView = controller.view
-        newPanel.contentViewController = controller
-
-        // Right-click handler
-        newPanel.onRightClick = { [weak self] point in self?.showContextMenu(at: point) }
-
-        // Restore saved opacity
-        let savedOpacity = UserDefaults.standard.double(forKey: "overlay_opacity")
-        newPanel.alphaValue = savedOpacity > 0 ? savedOpacity : 1.0
-
-        // Show without stealing focus
-        newPanel.orderFrontRegardless()
-
-        // Move into a system-level Space that doesn't participate in Space swipe animations
-        SkyLightOperator.shared.delegateWindow(newPanel)
-
-        print("[masko-desktop] Overlay panel shown at \(rect), level=\(newPanel.level.rawValue)")
-
-        self.panel = newPanel
-        self.currentURL = url
-        self.isOverlayActive = true
-        UserDefaults.standard.set(true, forKey: Self.hasActivatedMascotKey)
-
-        // Save URL for restore on relaunch
-        UserDefaults.standard.set(url.absoluteString, forKey: "overlay_url")
-
-        setupObservers(for: newPanel)
-        DispatchQueue.main.async { [weak self, weak newPanel] in
-            guard let self, let newPanel else { return }
-            self.repairMascotPanelIfNeeded(newPanel)
+    private func scheduleResizeHandleHide() {
+        resizeHandleHideTask?.cancel()
+        resizeHandleHideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.resizeHandleIdleSeconds))
+            guard !Task.isCancelled else { return }
+            self?.stopMascotResizeMode()
         }
+    }
+
+    /// Route the current mascot panel's handle drag here. Runs again on
+    /// every launch so a replaced panel keeps the handle working.
+    private func wireResizeHandle() {
+        guard let panel else { return }
+        // No hide while the handle is held: the timer restarts at release.
+        panel.onResizeDragBegan = { [weak self] in
+            self?.resizeHandleHideTask?.cancel()
+        }
+        panel.onResizeDrag = { [weak self] pixels in
+            guard let self else { return }
+            self.resizeState.setLiveSize(pixels)
+            self.ensureHUDLayout().resizeMascotLive(to: pixels)
+            self.syncOverlayHostPanelToMascot()
+        }
+        panel.onResizeDragEnd = { [weak self] pixels in
+            self?.currentSizePixels = pixels
+            self?.scheduleResizeHandleHide()
+        }
+        panel.setResizeHandleHitTestingEnabled(resizeState.isResizeModeEnabled)
     }
 
     /// Show overlay using a canvas config with a full state machine.
     /// Creates two panels: mascot (fixed) + HUD (child, above).
-    func showOverlayWithConfig(_ config: MaskoAnimationConfig) {
-        guard isOverlayEnabled else { return }
-        // Cancel any active snooze
-        cancelSnooze()
-
-        // Close existing
-        hideOverlay()
-
-        self.currentConfig = config
-
-        // Pre-download all videos immediately (fire and forget)
-        Task { await VideoCache.shared.preload(config: config) }
-
-        // Save config JSON for restore on relaunch
-        if let data = try? JSONEncoder().encode(config) {
-            UserDefaults.standard.set(data, forKey: "overlay_config")
-        }
-
-        // Create state machine
-        let sm = OverlayStateMachine(config: config)
-        self.currentStateMachine = sm
-        sm.start()
-
-        // --- Mascot panel (fixed size, just the video) ---
-        let px = currentSizePixels
-        let screenFrame = NSScreen.main?.visibleFrame ?? .zero
-
-        let savedX = UserDefaults.standard.double(forKey: "overlay_x")
-        let savedY = UserDefaults.standard.double(forKey: "overlay_y")
-        let mascotRect = Self.startingMascotRect(
-            savedX: savedX,
-            savedY: savedY,
-            sidePixels: px,
-            screenFrame: screenFrame
+    func showOverlayWithConfig(
+        _ config: MaskoAnimationConfig,
+        reason: String = "unspecified"
+    ) {
+        var timelineDetails = MaskoDeveloperTimeline.details(
+            lifecycleLogFields(incomingConfig: config, reason: reason)
         )
-        let mascotPanel = OverlayPanel(contentRect: mascotRect)
-
-        let mascotView = OverlayStateMachineView(
-            stateMachine: sm,
-            onClose: { [weak self] in self?.hideOverlay() },
-            onResize: { [weak self] newSize in self?.currentSizePixels = newSize.rawValue },
-            onDragResize: { [weak self] size in self?.resizePanelLive(size) },
-            onDragResizeEnd: { [weak self] size in self?.currentSizePixels = size },
-            onSnooze: { [weak self] minutes in self?.snooze(minutes: minutes) }
+        timelineDetails["name"] = .string("persistent_show_requested")
+        MaskoDeveloperTimeline.shared.emit(
+            .mascotOverlayLifecycleEvent,
+            source: "overlay-manager",
+            level: .detail,
+            reason: reason,
+            details: timelineDetails
         )
-
-        let mascotController = TransparentHostingController(rootView: mascotView)
-        mascotController.sizingOptions = []
-        mascotPanel.contentView = mascotController.view
-        mascotPanel.contentViewController = mascotController
-
-        // Right-click handler
-        mascotPanel.onRightClick = { [weak self] point in self?.showContextMenu(at: point) }
-
-        // Restore saved opacity
-        let savedOpacity = UserDefaults.standard.double(forKey: "overlay_opacity")
-        mascotPanel.alphaValue = savedOpacity > 0 ? savedOpacity : 1.0
-
-        mascotPanel.orderFrontRegardless()
-        SkyLightOperator.shared.delegateWindow(mascotPanel)
-
-        // --- Stats panel (fixed directly above mascot) ---
-        let statsView = StatsHUDView(stateMachine: sm)
-            .environment(sessionStore)
-            .environment(pendingPermissionStore)
-
-        let statsWidth: CGFloat = 180
-        let statsController = TransparentHostingController(rootView: statsView)
-        statsController.sizingOptions = []
-        let statsHeight = max(statsController.view.fittingSize.height, 20)
-        let statsRect = NSRect(
-            x: mascotRect.midX - statsWidth / 2,
-            y: mascotRect.maxY + 4,
-            width: statsWidth,
-            height: statsHeight
-        )
-        let newStatsPanel = OverlayPanel(contentRect: statsRect)
-        newStatsPanel.isMovableByWindowBackground = false
-
-        // Right-click on stats opens same context menu as mascot
-        newStatsPanel.onRightClick = { [weak self] point in self?.showContextMenu(at: point) }
-
-        newStatsPanel.contentView = statsController.view
-        newStatsPanel.contentViewController = statsController
-
-        newStatsPanel.orderFrontRegardless()
-        SkyLightOperator.shared.delegateWindow(newStatsPanel)
-        mascotPanel.addChildWindow(newStatsPanel, ordered: .above)
-
-        // --- Permission panel (smart-positioned, adapts to screen edges) ---
-        permissionHUDConfig = PermissionHUDConfig()
-        permissionHUDConfig.onContentSizeChange = { [weak self] _ in
-            self?.scheduleHUDReposition()
-        }
-        let permView = PermissionHUDView(config: permissionHUDConfig)
-            .environment(pendingPermissionStore)
-            .environment(hotkeyManager)
-            .environment(sessionSwitcherStore)
-            .environment(sessionStore)
-            .environment(sessionFinishedStore)
-
-        let permController = TransparentHostingController(rootView: permView)
-        permController.sizingOptions = []
-
-        let statsTop = statsRect.maxY
-        let permRect = NSRect(
-            x: mascotRect.midX - 140,
-            y: statsTop + 4,
-            width: 280,
-            height: 200
-        )
-        let newPermPanel = OverlayPanel(contentRect: permRect)
-        newPermPanel.isMovableByWindowBackground = false
-        newPermPanel.contentView = permController.view
-        newPermPanel.contentViewController = permController
-
-        // Resize/reposition when permissions change (delay lets SwiftUI render)
-        pendingPermissionStore.onPendingChange = { [weak self] in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                self?.refreshInputs()
-                self?.scheduleHUDReposition()
-                self?.dismissExpandedPermission()
-            }
-        }
-
-        // Activate app + make permission panel key when a text-input field needs focus
-        pendingPermissionStore.onRequestTextInputFocus = { [weak self] in
-            guard let permPanel = self?.permissionPanel else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            permPanel.makeKey()
-        }
-
-        newPermPanel.orderFrontRegardless()
-        SkyLightOperator.shared.delegateWindow(newPermPanel)
-        mascotPanel.addChildWindow(newPermPanel, ordered: .above)
-
-        print("[masko-desktop] State machine overlay: mascot=\(mascotRect), stats+perm panels")
-
-        self.panel = mascotPanel
-        self.statsPanel = newStatsPanel
-        self.permissionPanel = newPermPanel
-        self.isOverlayActive = true
-        UserDefaults.standard.set(true, forKey: Self.hasActivatedMascotKey)
-
-        setupObservers(for: mascotPanel)
-        DispatchQueue.main.async { [weak self, weak mascotPanel] in
-            guard let self, let mascotPanel else { return }
-            self.repairMascotPanelIfNeeded(mascotPanel)
-        }
-
-        // Also reposition HUD when mascot moves (child windows move together,
-        // but we need to keep the HUD anchored to the top)
-        let moveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: mascotPanel,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.scheduleHUDReposition() }
-        }
-        workspaceObservers.append(moveObserver)
+        mascotLauncher().launchPersistent(config, reason: reason)
     }
 
-    /// Recompute aggregate session state and push inputs to the state machine.
-    /// Can be called independently (e.g. after interrupt detection) without needing an event.
-    func refreshInputs() {
-        let active = sessionStore.activeSessions
-
-        // Auto-hide: fade out when all sessions idle, fade in when any session is working
-        let anyWorking = active.contains { $0.phase == .running || $0.phase == .compacting }
-        updateAutoHideState(isWorking: anyWorking)
-
-        guard let sm = currentStateMachine else { return }
-
-        let isWorking = active.contains { $0.phase == .running }
-        let isIdle = active.allSatisfy { $0.phase == .idle } || active.isEmpty
-        // Only alert if a pending permission belongs to a session that's still active
-        // (collapsed/ended sessions lose priority to working sessions)
-        let activeSessionIds = Set(active.map(\.id))
-        let isAlert = pendingPermissionStore.pending.contains { perm in
-            guard let sid = perm.event.sessionId else { return false }
-            return activeSessionIds.contains(sid)
+    func updatePersistentOverlayConfig(_ config: MaskoAnimationConfig) {
+        let upgradedConfig = MascotConfigUpgrader.upgrade(config)
+        currentConfig = upgradedConfig
+        if let data = try? JSONEncoder().encode(upgradedConfig) {
+            Self.preferences.overlayConfigData = data
         }
-        let isCompacting = active.contains { $0.phase == .compacting }
-        let sessionCount = active.count
+    }
 
-        sm.setAgentStateInput("isWorking", .bool(isWorking))
-        sm.setAgentStateInput("isIdle", .bool(isIdle))
-        sm.setAgentStateInput("isAlert", .bool(isAlert))
-        sm.setAgentStateInput("isCompacting", .bool(isCompacting))
-        sm.setAgentStateInput("sessionCount", .number(Double(sessionCount)))
+    private func lifecycleLogFields(incomingConfig: MaskoAnimationConfig, reason: String) -> [String: Any] {
+        var fields: [String: Any] = [
+            "reason": reason,
+            "overlay_active": isOverlayActive,
+            "overlay_enabled": isOverlayEnabled,
+            "incoming_config_name": incomingConfig.name,
+            "incoming_initial_node": incomingConfig.initialNode,
+            "incoming_node_count": incomingConfig.nodes.count,
+            "incoming_edge_count": incomingConfig.edges.count,
+        ]
+        if let currentConfig {
+            fields["current_config_name"] = currentConfig.name
+            fields["current_initial_node"] = currentConfig.initialNode
+            fields["current_node_count"] = currentConfig.nodes.count
+            fields["current_edge_count"] = currentConfig.edges.count
+            fields["same_config_shape"] = currentConfig.name == incomingConfig.name
+                && currentConfig.initialNode == incomingConfig.initialNode
+                && currentConfig.nodes.count == incomingConfig.nodes.count
+                && currentConfig.edges.count == incomingConfig.edges.count
+        } else {
+            fields["same_config_shape"] = false
+        }
+        return fields
+    }
+
+    func replacePersistentMascotRestoreConfig(_ config: MaskoAnimationConfig) {
+        let upgradedConfig = MascotConfigUpgrader.upgrade(config)
+        if let data = try? JSONEncoder().encode(upgradedConfig) {
+            Self.preferences.overlayConfigData = data
+        }
+    }
+
+    func clearPersistentMascotRestoreState() {
+        if isOverlayActive {
+            teardown(clearConfig: true)
+        } else {
+            currentConfig = nil
+            currentRuntime?.tearDown()
+            currentRuntime = nil
+            Self.preferences.clearOverlayRestoreState()
+        }
+    }
+
+    /// A sign-out or an account switch: the old account's mascot leaves the
+    /// desk, and the next account restores or picks its own.
+    func resetMascotStateForAccountChange() {
+        teardown(clearConfig: true)
+        Self.preferences.clearMascotRestoreState()
     }
 
     // MARK: - Auto-Hide (no active sessions)
 
-    func setAutoHideEnabled(_ enabled: Bool) {
-        isAutoHideEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "auto_hide_no_sessions")
-        if enabled {
-            // Start tracking immediately
-            let anyWorking = sessionStore.activeSessions.contains { $0.phase == .running || $0.phase == .compacting }
-            updateAutoHideState(isWorking: anyWorking)
-        } else {
-            // Cancel any pending hide and restore if hidden
-            autoHideTimer?.invalidate()
-            autoHideTimer = nil
-            if isAutoHidden {
-                fadeInFromAutoHide()
-            }
-        }
-    }
-
-    func setAutoHideDelay(_ delay: TimeInterval) {
-        autoHideDelay = delay
-        UserDefaults.standard.set(autoHideDelay, forKey: "auto_hide_delay")
-        // Restart timer if one is already running
-        if autoHideTimer != nil {
-            autoHideTimer?.invalidate()
-            autoHideTimer = nil
-            let anyWorking = sessionStore.activeSessions.contains { $0.phase == .running || $0.phase == .compacting }
-            updateAutoHideState(isWorking: anyWorking)
-        }
-    }
-
     private func updateAutoHideState(isWorking: Bool) {
-        guard isAutoHideEnabled, isOverlayActive || isAutoHidden else { return }
-
-        if isWorking {
-            // A session is working — cancel any pending hide and restore if hidden
-            autoHideTimer?.invalidate()
-            autoHideTimer = nil
-            if isAutoHidden {
-                fadeInFromAutoHide()
-            }
-        } else if !isAutoHidden && autoHideTimer == nil {
-            // All sessions idle — start countdown to fade out
-            autoHideTimer = Timer.scheduledTimer(withTimeInterval: autoHideDelay, repeats: false) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.fadeOutForAutoHide()
-                }
-            }
-        }
-    }
-
-    private func fadeOutForAutoHide() {
-        autoHideTimer = nil
-        guard isOverlayActive, !isAutoHidden else { return }
-        isAutoHidden = true
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.6
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            panel?.animator().alphaValue = 0
-            statsPanel?.animator().alphaValue = 0
-            permissionPanel?.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            Task { @MainActor in
-                guard let self, self.isAutoHidden else { return }
-                self.panel?.orderOut(nil)
-                self.statsPanel?.orderOut(nil)
-                self.permissionPanel?.orderOut(nil)
-                print("[masko-desktop] Auto-hidden (no active sessions)")
-            }
-        }
-    }
-
-    private func fadeInFromAutoHide() {
-        guard isAutoHidden else { return }
-        isAutoHidden = false
-
-        // Restore panels to screen (invisible first)
-        panel?.alphaValue = 0
-        statsPanel?.alphaValue = 0
-        permissionPanel?.alphaValue = 0
-        panel?.orderFrontRegardless()
-        statsPanel?.orderFrontRegardless()
-        permissionPanel?.orderFrontRegardless()
-
-        let savedOpacity = UserDefaults.standard.double(forKey: "overlay_opacity")
-        let targetOpacity = savedOpacity > 0 ? savedOpacity : 1.0
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.4
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            self.panel?.animator().alphaValue = targetOpacity
-            self.statsPanel?.animator().alphaValue = 1.0
-            self.permissionPanel?.animator().alphaValue = 1.0
-        }
-
-        print("[masko-desktop] Auto-shown (session detected)")
-    }
-
-    /// Compute aggregate session state and push inputs to the state machine.
-    /// Called after SessionStore.recordEvent() has already updated session phases.
-    func handleEvent(_ event: AgentEvent) {
-        refreshInputs()
-
-        // Fire granular event trigger (auto-resets after transition)
-        guard let sm = currentStateMachine else { return }
-        sm.setAgentEventTrigger(event.hookEventName)
+        ensureStatsAutoHide().refresh(isWorking: isWorking, delay: autoHideDelay)
     }
 
     /// Temporarily hide the overlay and restore it after the given duration.
     /// Pass `minutes: 0` for indefinite snooze (until manually woken).
     func snooze(minutes: Int) {
-        guard isOverlayActive, let config = currentConfig else { return }
-        snoozedConfig = config
-
-        let endDate: Date
-        if minutes > 0 {
-            endDate = Date().addingTimeInterval(TimeInterval(minutes * 60))
-        } else {
-            endDate = .distantFuture // indefinite
-        }
-        snoozeEndDate = endDate
-        isSnoozed = true
-
-        // Persist snooze state
-        UserDefaults.standard.set(endDate.timeIntervalSince1970, forKey: "snooze_end_date")
-
-        // Show toast before hiding
-        showSnoozeToast(minutes: minutes)
-
-        // Hide overlay but keep config in UserDefaults for restore
-        hideOverlay(clearConfig: false)
-
-        // Schedule auto-restore (only for timed snooze)
-        if minutes > 0 {
-            snoozeTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60), repeats: false) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.wakeFromSnooze()
-                }
-            }
-        }
-    }
-
-    /// Cancel snooze and restore the overlay immediately.
-    func wakeFromSnooze() {
-        guard isOverlayEnabled else { return }
-        snoozeTimer?.invalidate()
-        snoozeTimer = nil
-        let config = snoozedConfig
-        snoozedConfig = nil
-        snoozeEndDate = nil
-        isSnoozed = false
-        UserDefaults.standard.removeObject(forKey: "snooze_end_date")
-
-        if let config {
-            showOverlayWithConfig(config)
-        }
-    }
-
-    func hideOverlay(clearConfig: Bool = true) {
-        // Reset auto-hide state
-        autoHideTimer?.invalidate()
-        autoHideTimer = nil
-        isAutoHidden = false
-
-        // Remove all observers
-        for observer in workspaceObservers {
-            NotificationCenter.default.removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-        }
-        workspaceObservers.removeAll()
-
-        dismissContextMenu()
-        dismissSessionSwitcher()
-        permissionPanel?.close()
-        permissionPanel = nil
-        statsPanel?.close()
-        statsPanel = nil
-        panel?.close()
-        panel = nil
-        currentURL = nil
-        currentConfig = nil
-        currentStateMachine = nil
-        isOverlayActive = false
-
-        if clearConfig {
-            UserDefaults.standard.removeObject(forKey: "overlay_url")
-            UserDefaults.standard.removeObject(forKey: "overlay_config")
-        }
+        ensureSnoozeCoordinator().snooze(minutes: minutes)
     }
 
     /// Disable the mascot overlay (notification-only mode).
-    /// Hides mascot panel, recreates stats + permission panels in standalone mode.
+    /// Hides the mascot panel until the overlay is enabled again.
     func disableOverlay() {
-        isOverlayEnabled = false
-        UserDefaults.standard.set(false, forKey: "overlay_enabled")
-        cancelSnooze()
-
-        // Save mascot position — overlay_x/y is always the mascot origin
-        if let panel {
-            let f = panel.frame
-            UserDefaults.standard.set(f.origin.x, forKey: "overlay_x")
-            UserDefaults.standard.set(f.origin.y, forKey: "overlay_y")
-        }
-
-        // Capture exact stats panel frame before closing — use it for standalone placement
-        let previousStatsFrame = statsPanel?.frame
-
-        // Clear standalone position so it re-derives from mascot on next disable
-        UserDefaults.standard.removeObject(forKey: "standalone_x")
-        UserDefaults.standard.removeObject(forKey: "standalone_y")
-
-        // Close everything and rebuild in standalone mode
-        for observer in workspaceObservers {
-            NotificationCenter.default.removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-        }
-        workspaceObservers.removeAll()
-
-        dismissContextMenu()
-        dismissSessionSwitcher()
-        permissionPanel?.close()
-        permissionPanel = nil
-        statsPanel?.close()
-        statsPanel = nil
-        panel?.close()
-        panel = nil
-        currentURL = nil
-        currentConfig = nil
-        currentStateMachine = nil
-        isOverlayActive = false
-
-        // Recreate stats + permission panels in standalone mode
-        showPermissionPanelStandalone(previousStatsFrame: previousStatsFrame)
+        ensureModeLifecycleCoordinator().disableOverlay()
     }
 
     /// Re-enable the mascot overlay.
     func enableOverlay() {
-        isOverlayEnabled = true
-        UserDefaults.standard.set(true, forKey: "overlay_enabled")
-    }
-
-    /// Show just the permission panel + stats in standalone mode (no mascot, no tail, bottom-right).
-    /// - Parameter previousStatsFrame: The exact frame of the stats panel before it was closed (for seamless transition).
-    func showPermissionPanelStandalone(previousStatsFrame: NSRect? = nil) {
-        guard permissionPanel == nil else { return }
-
-        let screen = NSScreen.main?.visibleFrame ?? .zero
-
-        // --- Stats panel (standalone, draggable anchor) ---
-        // Wrap in frame(maxWidth: .infinity) to center the capsule pill — matches StatsHUDView layout
-        let statsView = StatsOverlayView()
-            .frame(maxWidth: .infinity)
-            .environment(sessionStore)
-            .environment(pendingPermissionStore)
-
-        let statsController = TransparentHostingController(rootView: statsView)
-        let fittingSize = statsController.view.fittingSize
-        let minWidth: CGFloat = 180
-        let finalHeight = max(fittingSize.height, 20)
-        let finalWidth = max(fittingSize.width, minWidth)
-
-        // Position priority: previous stats frame > saved standalone pos > derive from mascot > default
-        let statsRect: NSRect
-        if let prev = previousStatsFrame {
-            // Place at exact same position as the mascot-mode stats panel
-            let centerX = prev.midX
-            statsRect = NSRect(
-                x: centerX - finalWidth / 2,
-                y: prev.origin.y,
-                width: finalWidth,
-                height: prev.height  // Exact same height to avoid pixel shift
-            )
-        } else {
-            let standaloneX = UserDefaults.standard.double(forKey: "standalone_x")
-            let standaloneY = UserDefaults.standard.double(forKey: "standalone_y")
-            let savedX = UserDefaults.standard.double(forKey: "overlay_x")
-            let savedY = UserDefaults.standard.double(forKey: "overlay_y")
-            let mascotSize = CGFloat(currentSizePixels)
-            let statsOrigin: CGPoint
-            if standaloneX > 0 || standaloneY > 0 {
-                statsOrigin = CGPoint(x: standaloneX, y: standaloneY)
-            } else if savedX > 0 || savedY > 0 {
-                let mascotMidX = savedX + mascotSize / 2
-                statsOrigin = CGPoint(
-                    x: mascotMidX - finalWidth / 2,
-                    y: savedY + mascotSize + 4
-                )
-            } else {
-                statsOrigin = CGPoint(
-                    x: screen.maxX - finalWidth - 40,
-                    y: screen.minY + 40
-                )
-            }
-            statsRect = NSRect(origin: statsOrigin, size: CGSize(width: finalWidth, height: finalHeight))
-        }
-        let newStatsPanel = OverlayPanel(contentRect: statsRect)
-        newStatsPanel.isMovableByWindowBackground = true  // Draggable!
-        newStatsPanel.contentView = statsController.view
-        newStatsPanel.contentViewController = statsController
-
-        // Right-click to show standalone context menu
-        newStatsPanel.onRightClick = { [weak self] point in
-            self?.showStandaloneContextMenu(at: point)
-        }
-
-        newStatsPanel.orderFrontRegardless()
-        SkyLightOperator.shared.delegateWindow(newStatsPanel)
-        self.statsPanel = newStatsPanel
-
-        // Save position when dragged (separate keys — don't overwrite mascot position)
-        let moveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: newStatsPanel,
-            queue: .main
-        ) { [weak self, weak newStatsPanel] _ in
-            Task { @MainActor in
-                guard let origin = newStatsPanel?.frame.origin else { return }
-                UserDefaults.standard.set(origin.x, forKey: "standalone_x")
-                UserDefaults.standard.set(origin.y, forKey: "standalone_y")
-                self?.scheduleHUDReposition()
-            }
-        }
-        workspaceObservers.append(moveObserver)
-
-        // Re-assert on Space switch
-        let spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak newStatsPanel, weak self] _ in
-            Task { @MainActor in
-                newStatsPanel?.orderFrontRegardless()
-                self?.permissionPanel?.orderFrontRegardless()
-            }
-        }
-        workspaceObservers.append(spaceObserver)
-
-        // --- Permission panel (above stats, no tail) ---
-        permissionHUDConfig = PermissionHUDConfig()
-        permissionHUDConfig.onContentSizeChange = { [weak self] _ in
-            self?.scheduleHUDReposition()
-        }
-        let permView = PermissionHUDView(config: permissionHUDConfig)
-            .environment(pendingPermissionStore)
-            .environment(hotkeyManager)
-            .environment(sessionSwitcherStore)
-            .environment(sessionStore)
-            .environment(sessionFinishedStore)
-
-        let permController = TransparentHostingController(rootView: permView)
-        permController.sizingOptions = []
-
-        let permRect = NSRect(
-            x: statsRect.midX - 140,
-            y: statsRect.maxY + 4,
-            width: 280,
-            height: 200
-        )
-        let newPermPanel = OverlayPanel(contentRect: permRect)
-        newPermPanel.isMovableByWindowBackground = false
-        newPermPanel.contentView = permController.view
-        newPermPanel.contentViewController = permController
-
-        pendingPermissionStore.onPendingChange = { [weak self] in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                self?.refreshInputs()
-                self?.scheduleHUDReposition()
-            }
-        }
-
-        pendingPermissionStore.onRequestTextInputFocus = { [weak self] in
-            guard let permPanel = self?.permissionPanel else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            permPanel.makeKey()
-        }
-
-        newPermPanel.orderFrontRegardless()
-        SkyLightOperator.shared.delegateWindow(newPermPanel)
-        newStatsPanel.addChildWindow(newPermPanel, ordered: .above)
-
-        self.permissionPanel = newPermPanel
-
-        // Set tail to none for standalone mode
-        permissionHUDConfig.tailSide = .none
-        permissionHUDConfig.tailPercent = 0
-    }
-
-    func toggleOverlay() {
-        if isOverlayActive {
-            hideOverlay()
-        } else if let urlString = UserDefaults.standard.string(forKey: "overlay_url"),
-                  let url = URL(string: urlString) {
-            showOverlay(url: url)
-        }
+        ensureModeLifecycleCoordinator().enableOverlay()
     }
 
     /// Restore overlay from previous session
     func restoreIfNeeded() {
-        // If mascot is disabled, only show standalone permission panel
-        if !isOverlayEnabled {
-            showPermissionPanelStandalone()
-            return
-        }
-
-        // Check if we're in a snooze period
-        let snoozeEndTimestamp = UserDefaults.standard.double(forKey: "snooze_end_date")
-        if snoozeEndTimestamp > 0 {
-            let endDate = Date(timeIntervalSince1970: snoozeEndTimestamp)
-            if endDate > Date() {
-                // Still snoozed — restore config but stay hidden
-                if let configData = UserDefaults.standard.data(forKey: "overlay_config"),
-                   let config = try? JSONDecoder().decode(MaskoAnimationConfig.self, from: configData) {
-                    snoozedConfig = config
-                    snoozeEndDate = endDate
-                    isSnoozed = true
-
-                    // Schedule wake for remaining time (skip for indefinite)
-                    if endDate != .distantFuture {
-                        let remaining = endDate.timeIntervalSinceNow
-                        snoozeTimer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
-                            Task { @MainActor [weak self] in
-                                self?.wakeFromSnooze()
-                            }
-                        }
-                    }
-                }
-                return
-            } else {
-                // Snooze expired while app was closed — clear it
-                UserDefaults.standard.removeObject(forKey: "snooze_end_date")
-            }
-        }
-
-        // Config-based overlay (state machine) takes priority
-        if let configData = UserDefaults.standard.data(forKey: "overlay_config"),
-           let config = try? JSONDecoder().decode(MaskoAnimationConfig.self, from: configData) {
-            showOverlayWithConfig(config)
-            // Start auto-hide timer if no sessions active on launch
-            updateAutoHideState(isWorking: sessionStore.activeSessions.contains { $0.phase == .running || $0.phase == .compacting })
-            return
-        }
-        // Fall back to URL-based overlay (single video loop)
-        guard let urlString = UserDefaults.standard.string(forKey: "overlay_url"),
-              let url = URL(string: urlString) else { return }
-        showOverlay(url: url)
-        // Start auto-hide timer if no sessions active on launch
-        updateAutoHideState(isWorking: sessionStore.activeSessions.contains { $0.phase == .running || $0.phase == .compacting })
+        ensureModeLifecycleCoordinator().restoreIfNeeded()
     }
 
-    // MARK: - Private
-
-    private func cancelSnooze() {
-        snoozeTimer?.invalidate()
-        snoozeTimer = nil
-        snoozedConfig = nil
-        snoozeEndDate = nil
-        isSnoozed = false
-        UserDefaults.standard.removeObject(forKey: "snooze_end_date")
+    /// Pin all routed overlay panels to the deliberate work appearance.
+    /// Overlays never follow the system appearance. Toast cards force the
+    /// Canson color scheme, and the snooze notice panel pins the same native
+    /// appearance while still taking visibility from the surface arbiter.
+    func applyAppearanceToAllPanels() {
+        ensurePanelRoutingCoordinator().applyAppearance(NSAppearance.maskoOverlay)
     }
 
-    // MARK: - Context Menu
-
-    /// Set the dialog scale and reposition.
-    func setDialogScale(_ scale: Double) {
-        permissionHUDConfig.scale = CGFloat(scale)
-        permissionHUDConfig.updateScaledSize()
-        scheduleHUDReposition()
-    }
-
-    /// Show/hide the preview dialog for scale adjustment.
-    func setDialogPreview(_ show: Bool) {
-        permissionHUDConfig.showPreview = show
-        permissionPanel?.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.scheduleHUDReposition() }
-    }
-
-    /// Set the mascot overlay opacity and persist it.
-    func setOverlayOpacity(_ value: Double) {
-        UserDefaults.standard.set(value, forKey: "overlay_opacity")
-        panel?.alphaValue = value
-    }
-
-    func showContextMenu(at point: NSPoint) {
-        dismissContextMenu()
-        let panel = ContextMenuPanel()
-        let content = OverlayContextMenuContent(
-            onSnooze: { [weak self] minutes in self?.snooze(minutes: minutes) },
-            onResize: { [weak self] size in self?.currentSizePixels = size.rawValue },
-            onDialogScale: { [weak self] scale in self?.setDialogScale(scale) },
-            onDialogPreview: { [weak self] show in self?.setDialogPreview(show) },
-            onOpacity: { [weak self] value in self?.setOverlayOpacity(value) },
-            onClose: { [weak self] in self?.hideOverlay() },
-            onDisable: { [weak self] in self?.disableOverlay() },
-            dismiss: { [weak panel] in panel?.dismiss() }
-        )
-        panel.onDismiss = { [weak self] in self?.setDialogPreview(false) }
-        panel.showAt(point: point, mascotFrame: self.panel?.frame, with: content)
-        self.contextPanel = panel
-    }
-
-    /// Show a lightweight context menu for the standalone stats pill (notification-only mode).
-    func showStandaloneContextMenu(at point: NSPoint) {
-        dismissContextMenu()
-        let menuPanel = ContextMenuPanel()
-        let content = StandaloneContextMenuContent(
-            onEnableMascot: { [weak self] in
-                guard let self else { return }
-                // If user dragged the stats pill, update mascot position to match
-                if let statsFrame = self.statsPanel?.frame {
-                    let mascotSize = CGFloat(self.currentSizePixels)
-                    let screen = self.statsPanel?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-                    let mascotX = max(screen.minX, min(statsFrame.midX - mascotSize / 2, screen.maxX - mascotSize))
-                    let mascotY = max(screen.minY, min(statsFrame.origin.y - 4 - mascotSize, screen.maxY - mascotSize))
-                    UserDefaults.standard.set(mascotX, forKey: "overlay_x")
-                    UserDefaults.standard.set(mascotY, forKey: "overlay_y")
-                }
-                // Close standalone panels first
-                self.permissionPanel?.close()
-                self.permissionPanel = nil
-                self.statsPanel?.close()
-                self.statsPanel = nil
-                for observer in self.workspaceObservers {
-                    NotificationCenter.default.removeObserver(observer)
-                    NSWorkspace.shared.notificationCenter.removeObserver(observer)
-                }
-                self.workspaceObservers.removeAll()
-                self.enableOverlay()
-                self.restoreIfNeeded()
-            },
-            onOpenDashboard: {
-                AppDelegate.showDashboard()
-            },
-            onClose: { [weak self] in
-                self?.hideStandalone()
-            },
-            dismiss: { [weak menuPanel] in menuPanel?.dismiss() }
-        )
-        menuPanel.showAt(point: point, mascotFrame: statsPanel?.frame, with: content)
-        self.contextPanel = menuPanel
-    }
-
-    func dismissContextMenu() {
-        contextPanel?.dismiss()
-        contextPanel = nil
-    }
-
-    /// Close standalone panels (stats + permission) entirely.
-    private func hideStandalone() {
-        for observer in workspaceObservers {
-            NotificationCenter.default.removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-        }
-        workspaceObservers.removeAll()
-        permissionPanel?.close()
-        permissionPanel = nil
-        statsPanel?.close()
-        statsPanel = nil
-    }
-
-    // MARK: - Expanded Permission (Cmd+P fullscreen)
-
-    /// Whether the expanded permission panel is currently showing.
-    var isExpandedPermissionActive: Bool { expandedPanel != nil }
-
-    /// Show the topmost pending permission in a large centered panel.
-    /// Toggles: if already showing, dismiss it.
-    func showExpandedPermission() {
-        if expandedPanel != nil {
-            dismissExpandedPermission()
-            return
-        }
-
-        // Find the topmost non-collapsed permission
-        let nonCollapsed = pendingPermissionStore.pending.filter {
-            !pendingPermissionStore.collapsed.contains($0.id)
-        }
-        guard let permission = nonCollapsed.first else { return }
-
-        let screen = NSScreen.main?.visibleFrame ?? .zero
-        let width = min(screen.width * 0.7, 800)
-        let height = min(screen.height * 0.75, 600)
-        let rect = NSRect(
-            x: screen.midX - width / 2,
-            y: screen.midY - height / 2,
-            width: width,
-            height: height
-        )
-
-        // Use OverlayPanel so it stays on top across spaces, like the mascot
-        let newPanel = OverlayPanel(contentRect: rect)
-        newPanel.isMovableByWindowBackground = true
-
-        let permissionId = permission.id
-        let view = PermissionContentView(
-            permission: permission,
-            mode: .expanded,
-            onDecision: { [weak self] decision in
-                self?.pendingPermissionStore.resolve(id: permissionId, decision: decision)
-            },
-            onAnswers: { [weak self] answers in
-                self?.pendingPermissionStore.resolveWithAnswers(id: permissionId, answers: answers)
-            },
-            onFeedback: { [weak self] feedback in
-                self?.pendingPermissionStore.resolveWithFeedback(id: permissionId, feedback: feedback)
-            },
-            onAllowWithPermissions: { [weak self] suggestions in
-                self?.pendingPermissionStore.resolveWithPermissions(id: permissionId, suggestions: suggestions)
-            },
-            onLater: { [weak self] in
-                self?.dismissExpandedPermission()
-                self?.pendingPermissionStore.collapse(id: permissionId)
-            },
-            onToggleMode: { [weak self] in
-                self?.dismissExpandedPermission()
-            }
-        )
-        .environment(pendingPermissionStore)
-        .environment(sessionStore)
-        .environment(hotkeyManager)
-
-        let controller = TransparentHostingController(rootView: view)
-        newPanel.contentView = controller.view
-        newPanel.contentViewController = controller
-
-        // Hide the bubble panels to avoid overlap (keep mascot visible)
-        statsPanel?.orderOut(nil)
-        permissionPanel?.orderOut(nil)
-
-        newPanel.orderFrontRegardless()
-        SkyLightOperator.shared.delegateWindow(newPanel)
-
-        // Set active card to expanded so shortcuts target the expanded panel, not the small bubble
-        hotkeyManager.activeCard = .expandedPermission
-
-        self.expandedPanel = newPanel
-        print("[masko-desktop] Expanded permission panel shown")
-    }
-
-    func dismissExpandedPermission() {
-        expandedPanel?.close()
-        expandedPanel = nil
-
-        // Restore the bubble panels
-        statsPanel?.orderFrontRegardless()
-        permissionPanel?.orderFrontRegardless()
-
-        // Restore active card to permission so shortcuts target the small bubble again
-        if !pendingPermissionStore.pending.isEmpty {
-            hotkeyManager.activeCard = .permission
-        } else {
-            hotkeyManager.activeCard = .none
-        }
-    }
-
-    // MARK: - Session Switcher (rendered inside permission panel)
-
-    /// Trigger permission panel resize when session switcher opens/updates/closes.
-    /// The SessionSwitcherView is rendered inside PermissionHUDView — no separate panel needed.
-    func showSessionSwitcher() {
-        // The SessionSwitcherView lives inside the permission panel.
-        // Ensure the panel is visible and re-sync after SwiftUI renders.
-        permissionPanel?.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.scheduleHUDReposition() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.scheduleHUDReposition() }
-    }
-
-    func updateSessionSwitcher() {
-        scheduleHUDReposition()
-    }
-
-    func dismissSessionSwitcher() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.scheduleHUDReposition() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.scheduleHUDReposition() }
-    }
-
-    func repositionForToast() {
-        permissionPanel?.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.scheduleHUDReposition() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.scheduleHUDReposition() }
-    }
-
-    // MARK: - Snooze Toast
-
-    private func showSnoozeToast(minutes: Int) {
-        guard let mascotPanel = panel else { return }
-        let mascotFrame = mascotPanel.frame
-
-        let message: String
-        if minutes == 0 {
-            message = "Snoozed"
-        } else if minutes < 60 {
-            message = "Snoozed for \(minutes) min"
-        } else {
-            message = "Snoozed for \(minutes / 60) hour\(minutes >= 120 ? "s" : "")"
-        }
-
-        let toastView = Text(message)
-            .font(Constants.heading(size: 13, weight: .medium))
-            .foregroundStyle(Constants.textPrimary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Constants.surfaceWhite)
-            .clipShape(RoundedRectangle(cornerRadius: Constants.cornerRadiusSmall))
-            .overlay(
-                RoundedRectangle(cornerRadius: Constants.cornerRadiusSmall)
-                    .stroke(Constants.border, lineWidth: 1)
-            )
-            .shadow(color: Constants.cardShadowColor, radius: 4, x: 0, y: 2)
-
-        let toastPanel = OverlayPanel(contentRect: NSRect(
-            x: mascotFrame.midX - 80,
-            y: mascotFrame.midY - 16,
-            width: 160,
-            height: 32
-        ))
-        toastPanel.isMovableByWindowBackground = false
-
-        let controller = TransparentHostingController(rootView: toastView)
-        toastPanel.contentView = controller.view
-        toastPanel.contentViewController = controller
-
-        // Size to fit
-        let fittingSize = controller.view.fittingSize
-        toastPanel.setFrame(NSRect(
-            x: mascotFrame.midX - fittingSize.width / 2,
-            y: mascotFrame.midY - fittingSize.height / 2,
-            width: fittingSize.width,
-            height: fittingSize.height
-        ), display: true)
-
-        toastPanel.orderFrontRegardless()
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            toastPanel.close()
-        }
-    }
-
-    /// Re-apply window level and bring to front without stealing focus.
-    private func reassertPanel() {
-        guard let panel else { return }
-        panel.level = .screenSaver
-        panel.orderFrontRegardless()
-        if let statsPanel {
-            statsPanel.level = .screenSaver
-            statsPanel.orderFrontRegardless()
-        }
-        if let permissionPanel {
-            permissionPanel.level = .screenSaver
-            permissionPanel.orderFrontRegardless()
-        }
-    }
-
-    private func resizePanelToPixels(_ pixels: Int) {
-        guard let panel else { return }
-        let side = CGFloat(pixels)
-        let frame = panel.frame
-        let newFrame = NSRect(
-            x: frame.origin.x,
-            y: frame.origin.y - (side - frame.height),
-            width: side,
-            height: side
-        )
-        #if DEBUG
-        PerfMonitor.shared.measure(.setFrame, threshold: 16) {
-            panel.setFrame(newFrame, display: true, animate: true)
-        }
-        #else
-        panel.setFrame(newFrame, display: true, animate: true)
-        #endif
-        scheduleHUDReposition()
-    }
-
-    /// Resize panel instantly during drag — no animation, no UserDefaults save.
-    func resizePanelLive(_ pixels: Int) {
-        guard let panel else { return }
-        let side = CGFloat(pixels)
-        let frame = panel.frame
-        let newFrame = NSRect(
-            x: frame.origin.x,
-            y: frame.origin.y - (side - frame.height),
-            width: side,
-            height: side
-        )
-        // Kill all implicit animations for instant feedback
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        panel.setFrame(newFrame, display: true, animate: false)
-        scheduleHUDReposition()
-        CATransaction.commit()
-    }
-
-    /// Position stats panel directly above mascot, or at bottom-right in standalone mode.
-    private func repositionStats() {
-        guard let statsPanel else { return }
-
-        if let panel {
-            // Mascot mode: center above mascot
-            let mascotFrame = panel.frame
-            let statsSize = statsPanel.frame.size
-            let x = mascotFrame.midX - statsSize.width / 2
-            let y = mascotFrame.maxY + 4
-            statsPanel.setFrameOrigin(CGPoint(x: x, y: y))
-        }
-        // Standalone mode: stats stay at their initial position
-    }
-
-    /// Measure permission content, resize panel, and smart-position it.
-    /// Tries above → right → left → below mascot. In standalone mode, positions at bottom-right.
-    private func syncPermissionPanel() {
-        #if DEBUG
-        PerfMonitor.shared.track(.syncPermissionPanel)
-        #endif
-        guard let permissionPanel else { return }
-
-        let contentSize = permissionHUDConfig.contentSize
-        // Skip if no content (no permissions AND no session switcher)
-        if contentSize.height <= 10 { return }
-
-        let permSize = CGSize(width: max(contentSize.width, 280), height: contentSize.height)
-
-        // Standalone mode — no mascot panel, position above the draggable stats pill
-        guard let panel else {
-            if let statsPanel {
-                let statsFrame = statsPanel.frame
-                let origin = CGPoint(
-                    x: statsFrame.midX - permSize.width / 2,
-                    y: statsFrame.maxY + 4
-                )
-                // Clamp to screen
-                let screen = statsPanel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-                let clampedX = max(screen.minX, min(origin.x, screen.maxX - permSize.width))
-                let clampedY = min(origin.y, screen.maxY - permSize.height)
-                permissionPanel.setFrame(NSRect(origin: CGPoint(x: clampedX, y: clampedY), size: permSize), display: true)
-            } else {
-                let screen = permissionPanel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-                let origin = CGPoint(x: screen.maxX - permSize.width - 20, y: screen.minY + 80)
-                permissionPanel.setFrame(NSRect(origin: origin, size: permSize), display: true)
-            }
-            permissionHUDConfig.tailSide = .none
-            permissionHUDConfig.tailPercent = 0
-            return
-        }
-
-        let mascotFrame = panel.frame
-        let screen = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        let gap: CGFloat = 4
-        let statsTop = statsPanel?.frame.maxY ?? mascotFrame.maxY
-
-        var origin = CGPoint.zero
-        var tailSide: TailSide = .bottom
-        var tailPercent: CGFloat = 0.80
-
-        // 1. ABOVE (preferred) — directly above stats panel
-        let aboveY = statsTop + gap
-        if aboveY + permSize.height <= screen.maxY {
-            origin = CGPoint(
-                x: max(screen.minX, min(mascotFrame.midX - permSize.width / 2, screen.maxX - permSize.width)),
-                y: aboveY
-            )
-            tailSide = .bottom
-            tailPercent = (mascotFrame.midX - origin.x) / permSize.width
-        }
-        // 2. Side placement — prefer toward screen center
-        else {
-            let leftX = mascotFrame.minX - permSize.width - gap
-            let rightX = mascotFrame.maxX + gap
-            let leftFits = leftX >= screen.minX
-            let rightFits = rightX + permSize.width <= screen.maxX
-            let preferLeft = mascotFrame.midX > screen.midX
-
-            if (preferLeft && leftFits) || (!rightFits && leftFits) {
-                let y = max(screen.minY, min(statsTop - permSize.height, screen.maxY - permSize.height))
-                origin = CGPoint(x: leftX, y: y)
-                tailSide = .right
-                tailPercent = 1.0 - ((mascotFrame.midY - origin.y) / permSize.height)
-            } else if rightFits {
-                let y = max(screen.minY, min(statsTop - permSize.height, screen.maxY - permSize.height))
-                origin = CGPoint(x: rightX, y: y)
-                tailSide = .left
-                tailPercent = 1.0 - ((mascotFrame.midY - origin.y) / permSize.height)
-            }
-            // 3. BELOW (fallback)
-            else {
-                let belowY = mascotFrame.minY - permSize.height - gap
-                origin = CGPoint(
-                    x: max(screen.minX, min(mascotFrame.midX - permSize.width / 2, screen.maxX - permSize.width)),
-                    y: max(screen.minY, belowY)
-                )
-                tailSide = .top
-                tailPercent = (mascotFrame.midX - origin.x) / permSize.width
-            }
-        }
-
-        // Clamp tail percent
-        tailPercent = max(0.15, min(tailPercent, 0.85))
-
-        #if DEBUG
-        PerfMonitor.shared.measure(.setFrame, threshold: 16) {
-            permissionPanel.setFrame(NSRect(origin: origin, size: permSize), display: true)
-        }
-        #else
-        permissionPanel.setFrame(NSRect(origin: origin, size: permSize), display: true)
-        #endif
-        permissionHUDConfig.tailSide = tailSide
-        permissionHUDConfig.tailPercent = tailPercent
-    }
-
-    /// Reposition all HUD panels.
-    private func repositionHUD() {
-        repositionStats()
-        syncPermissionPanel()
-    }
-
-    /// Coalesced HUD reposition — defers setFrame to the next run loop tick
-    /// to break recursive layout cycles (setFrame → SwiftUI layout → onContentSizeChange → setFrame).
+    /// Coalesced HUD reposition, see `MascotHUDLayout.scheduleReposition`.
     private func scheduleHUDReposition() {
-        guard !hudRepositionScheduled else { return }
-        hudRepositionScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.hudRepositionScheduled = false
-            self.repositionStats()
-            self.syncPermissionPanel()
-        }
+        ensureHUDLayout().scheduleReposition()
     }
 
-    private func savePosition() {
+}
+
+// MARK: - Hosts for the overlay coordinators
+
+// OverlayManager is the one production host of each coordinator below. The
+// host protocols stay so the coordinators can be tested with small fakes.
+
+extension OverlayManager: MascotHUDLayoutHost {
+    var mascotFrameForHUD: NSRect? {
+        panel?.frame
+    }
+
+    var statsFrameForPermissionHUD: NSRect? {
+        activeNativeStatsFrame
+    }
+
+    var hasMascotPermissionPanelForHUD: Bool {
+        permissionPanel != nil
+    }
+
+    var isExpandedPresentationActiveForPermissionHUD: Bool {
+        isExpandedPresentationActive
+    }
+
+    var permissionScreenFrameForHUD: NSRect {
+        mascotVisibleFrame
+    }
+
+    func setMascotFrameForHUD(_ frame: NSRect, animated: Bool) {
         guard let panel else { return }
-        UserDefaults.standard.set(panel.frame.origin.x, forKey: "overlay_x")
-        UserDefaults.standard.set(panel.frame.origin.y, forKey: "overlay_y")
+        Self.setPixelAlignedFrame(frame, on: panel, animated: animated)
     }
 
-    private func setupObservers(for targetPanel: OverlayPanel) {
-        // Observe position changes to persist
-        let moveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: targetPanel,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.savePosition() }
-        }
-        workspaceObservers.append(moveObserver)
-
-        // Re-assert panel when switching Spaces
-        let spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.reassertPanel() }
-        }
-        workspaceObservers.append(spaceObserver)
-
-        // Re-assert panel when another app activates (Cmd+Tab)
-        let appObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.reassertPanel() }
-        }
-        workspaceObservers.append(appObserver)
+    func setPermissionPanelFrameForHUD(_ frame: NSRect) {
+        guard let permissionPanel else { return }
+        Self.setPixelAlignedFrame(frame, on: permissionPanel, animated: false)
     }
 
-    private func repairMascotPanelIfNeeded(_ mascotPanel: OverlayPanel) {
-        let frame = mascotPanel.frame
-        let screen = mascotPanel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        let hasValidSize = frame.width >= Self.minMascotSide && frame.height >= Self.minMascotSide
-        let intersectsScreen = screen.intersects(frame)
-        guard !(hasValidSize && intersectsScreen) else { return }
+    func syncMascotRuntimeAfterResize(side: CGFloat, origin: CGPoint) {
+        ensureMovementCoordinator().syncAfterResize(side: side, origin: origin)
+    }
 
-        let repaired = Self.clampedMascotRect(
-            origin: frame.origin,
-            side: CGFloat(currentSizePixels),
-            screenFrame: screen
+    func syncMascotDebugInsetsAfterResize() {
+        ensureMovementCoordinator().syncDebugInsetsAfterResize()
+    }
+
+    /// Whole-point frames keep the panels from shimmering, and skipping an
+    /// unchanged frame avoids a SwiftUI layout pass.
+    private static func setPixelAlignedFrame(_ frame: NSRect, on panel: NSPanel, animated: Bool) {
+        let frame = NSRect(
+            x: frame.origin.x.rounded(),
+            y: frame.origin.y.rounded(),
+            width: frame.size.width.rounded(),
+            height: frame.size.height.rounded()
         )
-        mascotPanel.setFrame(repaired, display: true, animate: false)
-        savePosition()
+        guard panel.frame != frame else { return }
+
+        #if DEBUG
+        PerfMonitor.shared.measure(.setFrame, threshold: 16) {
+            panel.setFrame(frame, display: true, animate: animated)
+        }
+        #else
+        panel.setFrame(frame, display: true, animate: animated)
+        #endif
+    }
+}
+
+extension OverlayManager: OverlayPresentationCoordinatorHost {
+    var presentationHostVisibleFrame: NSRect {
+        mascotVisibleFrame
+    }
+
+    func orderPresentationPermissionPanelFront() {
+        permissionPanel?.orderFrontRegardless()
+        // The quick actions dial (key only while open) stays above a toast
+        // that arrives under it, or its chips would stop taking clicks.
+        if let host = mascotPanelSet?.overlayHostPanel, host.isKeyWindow {
+            host.orderFrontRegardless()
+        }
+    }
+
+    func repositionPresentationHUD() {
         scheduleHUDReposition()
-        print("[masko-desktop] Repaired mascot frame from \(frame) to \(repaired)")
     }
 
-    static func startingMascotRect(savedX: Double, savedY: Double, sidePixels: Int, screenFrame: NSRect) -> NSRect {
-        let side = max(CGFloat(sidePixels), minMascotSide)
-        let hasSavedOrigin = savedX > 0 || savedY > 0
-        let fallbackOrigin = CGPoint(
-            x: screenFrame.maxX - side - defaultInset,
-            y: screenFrame.minY + defaultInset
-        )
-        let origin = hasSavedOrigin ? CGPoint(x: savedX, y: savedY) : fallbackOrigin
-        return clampedMascotRect(origin: origin, side: side, screenFrame: screenFrame)
+    func surfaceParticipationChanged() {
+        onSurfaceParticipationChanged?()
     }
 
-    static func clampedMascotRect(origin: CGPoint, side: CGFloat, screenFrame: NSRect) -> NSRect {
-        let requestedSide = max(side, minMascotSide)
-        let validScreen = normalizedScreenFrame(screenFrame, minimumSide: requestedSide)
-        let maxSideForScreen = max(min(validScreen.width, validScreen.height), minMascotSide)
-        let clampedSide = min(requestedSide, maxSideForScreen)
-        let maxX = max(validScreen.minX, validScreen.maxX - clampedSide)
-        let maxY = max(validScreen.minY, validScreen.maxY - clampedSide)
-        let clampedX = max(validScreen.minX, min(origin.x, maxX))
-        let clampedY = max(validScreen.minY, min(origin.y, maxY))
-        return NSRect(x: clampedX, y: clampedY, width: clampedSide, height: clampedSide)
+    func delegatePresentationWindow(_ panel: NSPanel) {
+        SkyLightOperator.shared.delegateWindow(panel)
+    }
+}
+
+extension OverlayManager: MascotOverlayModeLifecycleHost {
+    var isAnySessionWorkingForModeRestore: Bool {
+        controlSessionSurface.isAnySessionWorking
     }
 
-    private static func normalizedScreenFrame(_ screenFrame: NSRect, minimumSide: CGFloat) -> NSRect {
-        if screenFrame.width > 0, screenFrame.height > 0 {
-            return screenFrame
+    func setMascotOverlayEnabledForModeLifecycle(_ enabled: Bool) {
+        isOverlayEnabled = enabled
+    }
+
+    func cancelSnoozeForModeLifecycle() {
+        ensureSnoozeCoordinator().cancelSnooze()
+    }
+
+    func persistCurrentMascotOriginForModeSwitch() {
+        saveMascotOrigin()
+    }
+
+    func teardownMascotForModeSwitch(clearConfig: Bool) {
+        mascotLauncher().cancel()
+        teardown(clearConfig: clearConfig)
+    }
+
+    func showConfigOverlayForModeLifecycle(_ config: MaskoAnimationConfig) {
+        showOverlayWithConfig(config, reason: "mode_lifecycle")
+    }
+
+    func updateAutoHideAfterModeRestore(isWorking: Bool) {
+        updateAutoHideState(isWorking: isWorking)
+    }
+
+    func restoreSnoozedOverlayForModeLifecycle(config: MaskoAnimationConfig?) -> Bool {
+        ensureSnoozeCoordinator().restoreIfNeeded(config: config)
+    }
+}
+
+extension OverlayManager: MascotPermissionPanelLifecycleHost {
+    var permissionPanelForLifecycle: NSPanel? {
+        permissionPanel
+    }
+
+    var activeRequestIDsForLifecycle: Set<UUID> {
+        controlInteractionSurface.activeRequestIds
+    }
+
+    func focusPermissionPanelForLifecycle(_ panel: NSPanel) {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKey()
+    }
+
+    func schedulePermissionPanelLifecycleReposition() {
+        scheduleHUDReposition()
+    }
+
+    func dismissResolvedExpandedRequestForLifecycle(activeRequestIds: Set<UUID>) {
+        presentationCoordinator?.dismissIfExpandedRequestResolved(activeRequestIds: activeRequestIds)
+    }
+}
+
+extension OverlayManager: MascotLaunchSurface {
+    var isEnabled: Bool {
+        isOverlayEnabled
+    }
+
+    var sizePixels: Int {
+        currentSizePixels
+    }
+
+    var controlContext: OverlayControlContext {
+        requiredControlContext
+    }
+
+    func context(sidePixels: Int) -> MascotOverlayConstructionContext {
+        if let panel {
+            let origin = panel.frame.origin
+            return MascotOverlayConstructionContext(
+                saved: MascotOverlayConstructionSpec.SavedPreferences(
+                    sidePixels: sidePixels,
+                    savedOrigin: origin,
+                    savedOpacity: Self.preferences.storedOpacity,
+                    hasSavedOrigin: true
+                ),
+                screenFrame: panel.screen?.visibleFrame
+                    ?? MascotOverlayStartupPolicy.visibleFrame(containing: origin)
+            )
         }
-        return NSRect(x: 0, y: 0, width: minimumSide, height: minimumSide)
+        let saved = MascotOverlayConstructionSpec.SavedPreferences(
+            sidePixels: sidePixels,
+            savedOrigin: Self.preferences.savedOrigin,
+            savedOpacity: Self.preferences.storedOpacity,
+            hasSavedOrigin: Self.preferences.hasSavedOrigin
+        )
+        return MascotOverlayConstructionContext(
+            saved: saved,
+            screenFrame: MascotOverlayStartupPolicy.visibleFrame(
+                containing: saved.hasSavedOrigin ? saved.savedOrigin : nil
+            )
+        )
+    }
+
+    func reusablePanelSet() -> MascotOverlayPanelSet? {
+        reusableMascotPanelSet()
+    }
+
+    func prepareReplacement() {
+        ensureSnoozeCoordinator().cancelSnooze()
+        if reusableMascotPanelSet() != nil {
+            prepareRuntimeSwap()
+        } else {
+            teardown(clearConfig: false)
+        }
+    }
+
+    func reassert() {
+        ensurePanelRoutingCoordinator().reassertPanels()
+    }
+
+    func commit(_ runtime: MascotLaunchCommit) {
+        runtime.observerPanel.onMascotPlacementFrameChanged = { [weak self] in
+            self?.onMascotPlacementChangedForMaskoApps?()
+        }
+        if let player = runtime.runtime {
+            currentRuntime = player
+            attachRuntime(player)
+        }
+        if let physicsEngine = runtime.physicsEngine {
+            ensureMovementCoordinator().attachPhysicsEngine(physicsEngine)
+        }
+        ensureLaunchCommitter().commit(runtime)
+        wireResizeHandle()
+        observeMascotFrameForOverlayHost()
+        // The anchor may have resolved while a reused panel's old
+        // callback was detached. Reconcile once from the committed
+        // runtime, then only explicit anchor changes reconcile later.
+        onMascotPlacementChangedForMaskoApps?()
+        updateAutoHideState(isWorking: controlSessionSurface.isAnySessionWorking)
+    }
+
+    func applyPosition(_ position: CGPoint) {
+        ensureMovementCoordinator().applyPhysicsPosition(position)
+    }
+
+    func preparePersistentConfig(_ config: MaskoAnimationConfig) -> MaskoAnimationConfig {
+        let upgradedConfig = MascotConfigUpgrader.upgrade(config)
+        currentConfig = upgradedConfig
+        ensureActivationEffectsCoordinator().preloadVideos(for: upgradedConfig)
+        if let data = try? JSONEncoder().encode(upgradedConfig) {
+            ensureActivationEffectsCoordinator().persistConfig(data)
+        }
+        return upgradedConfig
+    }
+
+    var currentPlayerRuntime: MascotPlayerRuntime? {
+        guard isOverlayActive else { return nil }
+        return currentRuntime
+    }
+
+    var currentMascotName: String? {
+        guard currentRuntime != nil else { return nil }
+        return currentConfig?.name
     }
 }

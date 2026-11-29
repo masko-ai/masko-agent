@@ -1,0 +1,636 @@
+"""Masko Agent integration plugin for Hermes Agent.
+
+Observer callbacks remain fail-open and dependency-free. On Hermes versions
+that expose tool middleware, clarify calls can wait for Masko's answer before
+falling back to Hermes' native question UI. On Hermes versions with approval
+transports, approvals can be answered on Masko's card once the config selects
+it (security.approval.transport: masko-agent); anything unclear is a denial.
+"""
+
+from __future__ import annotations
+
+import json
+import http.client
+import os
+import queue
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict
+
+MAX_PENDING_EVENTS = 256
+# Python's default User-Agent is refused by some proxies in front of masko.ai.
+RELAY_USER_AGENT = "masko-agent-hermes-plugin/1.4"
+HOOKS = (
+    "on_session_start",
+    "on_session_end",
+    "on_session_finalize",
+    "on_session_reset",
+    "pre_llm_call",
+    "post_llm_call",
+    "pre_api_request",
+    "post_api_request",
+    "api_request_error",
+    "pre_tool_call",
+    "post_tool_call",
+    "pre_approval_request",
+    "post_approval_response",
+    "subagent_start",
+    "subagent_stop",
+)
+# Hermes asks a question in its own UI (clarify). Plugins can only watch it,
+# so Masko shows it with "Answer in Hermes" and closes it once answered.
+HUMAN_INPUT_HOOKS = ("on_human_input_request", "on_human_input_resolved")
+# Events after which Hermes may have named the conversation. The title goes
+# with them, so a Masko Agent on another computer can show it too.
+TITLE_HOOKS = frozenset({
+    "on_session_start", "pre_llm_call", "post_llm_call",
+    "on_session_end", "on_session_finalize",
+})
+_PENDING: "queue.Queue[tuple[Dict[str, Any], str]]" = queue.Queue(maxsize=MAX_PENDING_EVENTS)
+_WORKER_LOCK = threading.Lock()
+_WORKER_STARTED = False
+
+
+def register(ctx):
+    for hook_name in HOOKS:
+        ctx.register_hook(hook_name, _make_handler(hook_name))
+    for hook_name in HUMAN_INPUT_HOOKS:
+        # Hermes versions before these hooks only warn; never fail the load.
+        try:
+            ctx.register_hook(hook_name, _make_human_input_handler(hook_name))
+        except Exception:
+            pass
+    register_middleware = getattr(ctx, "register_middleware", None)
+    if callable(register_middleware):
+        register_middleware("tool_execution", _tool_execution_middleware)
+    register_approval_transport = getattr(ctx, "register_approval_transport", None)
+    if callable(register_approval_transport):
+        # Only in-process plugins may hold an approval channel; in the plugin
+        # host this is refused, and the rest of the plugin must still load.
+        try:
+            register_approval_transport("masko-agent", _approval_transport)
+        except Exception:
+            pass
+
+
+APPROVAL_LABELS = {
+    "once": "Allow once",
+    "session": "Allow for this session",
+    "always": "Always allow",
+    "deny": "Deny",
+}
+
+
+def _approval_transport(request):
+    """Show a Hermes approval on Masko's card and return the person's choice.
+    Only the choices Hermes allows are offered; no answer, no Masko, or an
+    answer that is not one of them is a denial."""
+    token = _token()
+    allowed = [c for c in getattr(request, "allowed_choices", ()) if c in APPROVAL_LABELS]
+    if not token or not allowed:
+        return request.respond("deny")
+    description = str(getattr(request, "description", "") or "").strip()
+    question = f"Hermes wants to run: {request.command}"
+    if description:
+        question += f" ({description})"
+    payload = {
+        "kind": "clarify",
+        "request_id": str(getattr(request, "request_id", "") or "") or None,
+        "session_id": str(getattr(request, "session_key", "") or "") or None,
+        "cwd": os.environ.get("TERMINAL_CWD") or os.getcwd(),
+        "question": question[:600],
+        "choices": [APPROVAL_LABELS[c] for c in allowed],
+    }
+    timeout = max(5.0, float(getattr(request, "timeout_seconds", 60) or 60) - 2.0)
+    response = _request_interaction(payload, token, timeout=timeout)
+    answer = response.get("answer") if isinstance(response, dict) else None
+    for choice in allowed:
+        if isinstance(answer, str) and answer.strip() == APPROVAL_LABELS[choice]:
+            return request.respond(choice)
+    return request.respond("deny")
+
+
+def _make_handler(hook_name: str):
+    def _handler(**kwargs):
+        _emit(hook_name, kwargs)
+        return None
+
+    return _handler
+
+
+def _make_human_input_handler(hook_name: str):
+    def _handler(**kwargs):
+        # Approvals already reach the card through the approval transport and
+        # pre_approval_request; sudo asks for a password, which stays in Hermes.
+        if kwargs.get("kind") == "clarify":
+            _emit(hook_name, kwargs)
+        return None
+
+    return _handler
+
+
+def _emit(hook_name: str, payload: Dict[str, Any]) -> None:
+    token = _token()
+    if not token:
+        return
+
+    body = {
+        "event": hook_name,
+        "session_id": payload.get("session_id") or payload.get("session_key"),
+        "cwd": payload.get("cwd") or payload.get("working_directory"),
+        "tool_name": payload.get("tool_name"),
+        "tool_input": payload.get("args"),
+        "tool_response": payload.get("result"),
+        "tool_use_id": payload.get("tool_call_id"),
+        "message": _message_for(hook_name, payload),
+        "status": payload.get("status"),
+        "model": payload.get("model") or payload.get("response_model"),
+        "agent_id": payload.get("child_subagent_id") or payload.get("parent_subagent_id"),
+        "agent_type": payload.get("subagent_type"),
+        "task_id": payload.get("task_id") or payload.get("turn_id"),
+        "task_subject": payload.get("task_subject") or payload.get("user_message"),
+        "payload": payload,
+    }
+    _post_async(body, token)
+
+
+def _tool_execution_middleware(
+    tool_name: str,
+    args: Dict[str, Any],
+    next_call,
+    **context: Any,
+):
+    """Route Hermes clarify through Masko, with native UI as the fallback.
+
+    Hermes 0.23 and later send `questions` (a list); older ones one
+    `question`. Each question is one card on the mascot; if any is not
+    answered there, Hermes asks in its own UI instead.
+    """
+    if tool_name != "clarify" or not isinstance(args, dict):
+        return next_call(args)
+    token = _token()
+    if not token:
+        return next_call(args)
+    context_payload = {
+        "session_id": str(context.get("session_id") or "").strip() or None,
+        "cwd": os.environ.get("TERMINAL_CWD") or os.getcwd(),
+    }
+    request_id = str(context.get("tool_call_id") or "").strip() or None
+
+    def ask(question: str, choices: list[str], suffix: str = "") -> str | None:
+        payload = {
+            "kind": "clarify",
+            "request_id": f"{request_id}{suffix}" if request_id else None,
+            "question": question,
+            "choices": choices,
+            **context_payload,
+        }
+        response = _request_interaction(payload, token)
+        answer = response.get("answer") if isinstance(response, dict) else None
+        return answer.strip() if isinstance(answer, str) and answer.strip() else None
+
+    questions = args.get("questions")
+    if isinstance(questions, list):
+        responses = []
+        for index, item in enumerate(questions):
+            if not isinstance(item, dict) or item.get("multi_select"):
+                return next_call(args)
+            question = str(item.get("question") or "").strip()
+            choices = _normalize_choices(item.get("choices"))
+            answer = ask(question, choices, f"-q{index}") if question else None
+            if answer is None:
+                return next_call(args)
+            responses.append({
+                "question": question,
+                "choices_offered": choices or None,
+                "status": "answered",
+                "user_response": answer,
+            })
+        if not responses:
+            return next_call(args)
+        return json.dumps({"responses": responses, "outcome": "answered"}, ensure_ascii=False)
+
+    question = str(args.get("question") or "").strip()
+    if not question:
+        return next_call(args)
+    choices = _normalize_choices(args.get("choices"))
+    answer = ask(question, choices)
+    if answer is None:
+        return next_call(args)
+    return json.dumps(
+        {
+            "question": question,
+            "choices_offered": choices or None,
+            "user_response": answer,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _normalize_choices(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    choices: list[str] = []
+    for item in value:
+        text = ""
+        if isinstance(item, str):
+            text = item.strip()
+        elif isinstance(item, dict):
+            for key in ("label", "description", "text", "title"):
+                candidate = item.get(key)
+                if isinstance(candidate, str) and candidate.strip():
+                    text = candidate.strip()
+                    break
+        if text:
+            choices.append(text)
+        if len(choices) == 4:
+            break
+    return choices
+
+
+def _request_interaction(body: Dict[str, Any], token: str, timeout: float | None = None) -> Dict[str, Any]:
+    if timeout is None:
+        try:
+            timeout = max(
+                1.0,
+                float(os.environ.get("MASKO_AGENT_HERMES_INTERACTION_TIMEOUT") or "600"),
+            )
+        except ValueError:
+            timeout = 600.0
+    # Events queued before this question must reach Masko first: a late
+    # "turn started" would close the question's card as soon as it opens.
+    _flush_pending_events(3.0)
+    if _uses_relay(token):
+        return _relay_interaction(body, timeout)
+
+    completed = threading.Event()
+    cancelled = threading.Event()
+    state: Dict[str, Any] = {"connection": None, "result": {}}
+    state_lock = threading.Lock()
+
+    def _perform_request() -> None:
+        connection = None
+        try:
+            endpoint = urllib.parse.urlsplit(_endpoint("/v1/hermes/interactions"))
+            if endpoint.scheme not in ("http", "https") or not endpoint.hostname:
+                return
+            connection_type = (
+                http.client.HTTPSConnection
+                if endpoint.scheme == "https"
+                else http.client.HTTPConnection
+            )
+            connection = connection_type(
+                endpoint.hostname,
+                endpoint.port,
+                timeout=timeout,
+            )
+            with state_lock:
+                state["connection"] = connection
+            if cancelled.is_set():
+                return
+
+            data = json.dumps(_json_safe(body), separators=(",", ":")).encode("utf-8")
+            path = endpoint.path or "/"
+            if endpoint.query:
+                path += "?" + endpoint.query
+            connection.request(
+                "POST",
+                path,
+                body=data,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+            )
+            response = connection.getresponse()
+            decoded = json.loads(response.read().decode("utf-8"))
+            if (
+                not cancelled.is_set()
+                and isinstance(decoded, dict)
+                and decoded.get("status") == "answered"
+            ):
+                state["result"] = decoded
+        except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+            completed.set()
+
+    thread = threading.Thread(target=_perform_request, daemon=True)
+    thread.start()
+
+    try:
+        from tools.environments.base import touch_activity_if_due
+    except Exception:
+        touch_activity_if_due = None
+    try:
+        from tools.interrupt import is_interrupted
+    except Exception:
+        is_interrupted = lambda: False
+
+    now = time.monotonic()
+    deadline = now + timeout
+    activity_state = {"last_touch": now, "start": now}
+
+    def _cancel_request() -> None:
+        cancelled.set()
+        with state_lock:
+            connection = state["connection"]
+        if connection is not None:
+            connection.close()
+
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if completed.wait(timeout=min(1.0, remaining)):
+                return state["result"]
+            if is_interrupted():
+                _cancel_request()
+                raise KeyboardInterrupt
+            if touch_activity_if_due is not None:
+                touch_activity_if_due(activity_state, "waiting for Masko answer")
+    except KeyboardInterrupt:
+        _cancel_request()
+        raise
+
+    _cancel_request()
+    return {}
+
+
+def _token() -> str | None:
+    """The local Masko Agent token, or "relay" when this machine has no Masko
+    Agent but is paired with one through masko.ai."""
+    value = os.environ.get("MASKO_AGENT_API_TOKEN")
+    if value:
+        return value
+    try:
+        value = (Path.home() / ".masko-agent" / "http-api-token").read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    return "relay" if _relay() else None
+
+
+def _relay() -> tuple[str, str] | None:
+    """masko.ai relay settings from pairing (~/.hermes/masko-relay.json) or
+    MASKO_RELAY_URL / MASKO_RELAY_KEY: (base URL, relay key)."""
+    url, key = os.environ.get("MASKO_RELAY_URL"), os.environ.get("MASKO_RELAY_KEY")
+    if not (url and key):
+        try:
+            saved = json.loads((Path.home() / ".hermes" / "masko-relay.json").read_text(encoding="utf-8"))
+            url, key = saved.get("base_url"), saved.get("relay_key")
+        except (OSError, ValueError):
+            return None
+    if not (isinstance(url, str) and isinstance(key, str) and url and key):
+        return None
+    return url.rstrip("/"), key
+
+
+def _uses_relay(token: str) -> bool:
+    return token == "relay" or (not os.environ.get("MASKO_AGENT_URL") and not os.environ.get("MASKO_AGENT_PORT")
+                                and not _read_masko_port() and _relay() is not None)
+
+
+# masko.ai refuses relay messages over 16 KB. The mascot only needs the
+# event's kind and short texts, so big raw fields are shortened first.
+RELAY_MAX_BYTES = 15_000
+RELAY_SHRINK_ORDER = ("payload", "tool_response", "tool_input", "message")
+
+
+def _encoded(value: Any) -> bytes:
+    return json.dumps(_json_safe(value), separators=(",", ":")).encode("utf-8")
+
+
+def _fit_relay(body: Dict[str, Any]) -> bytes:
+    data = _encoded(body)
+    if len(data) <= RELAY_MAX_BYTES:
+        return data
+    body = json.loads(data.decode("utf-8"))
+    inner = body.get("body") if isinstance(body.get("body"), dict) else body
+    for field in RELAY_SHRINK_ORDER:
+        if field not in inner:
+            continue
+        value = inner[field]
+        inner[field] = value[:500] + "..." if isinstance(value, str) else None
+        data = _encoded(body)
+        if len(data) <= RELAY_MAX_BYTES:
+            return data
+    return data
+
+
+def _relay_call(path: str, body: Dict[str, Any], timeout: float) -> Dict[str, Any] | None:
+    relay = _relay()
+    if not relay:
+        return None
+    base, key = relay
+    request = urllib.request.Request(
+        base + path,
+        data=_fit_relay(body),
+        method="POST",
+        headers={"x-masko-relay": key, "Content-Type": "application/json", "User-Agent": RELAY_USER_AGENT},
+    )
+    try:
+        decoded = json.loads(urllib.request.urlopen(request, timeout=timeout).read().decode("utf-8"))
+        return decoded.get("data") if isinstance(decoded, dict) else None
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+        return None
+
+
+def _relay_interaction(body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+    """Sends a question or approval through masko.ai and waits for the answer
+    in rounds of up to 25 s, for at most `timeout` seconds. Each round runs on
+    a thread, so Hermes's Ctrl+C still stops the wait at once. When the wait
+    ends without an answer, the Mac is told to close the card."""
+    body = dict(body)
+    body["request_id"] = body.get("request_id") or f"masko-{time.time_ns()}"
+    try:
+        from tools.environments.base import touch_activity_if_due
+    except Exception:
+        touch_activity_if_due = None
+    try:
+        from tools.interrupt import is_interrupted
+    except Exception:
+        is_interrupted = lambda: False
+
+    now = time.monotonic()
+    deadline = now + timeout
+    activity_state = {"last_touch": now, "start": now}
+    request: Dict[str, Any] = {"body": body, "wait": 25000}
+    reply: Dict[str, Any] | None = None
+    try:
+        while time.monotonic() < deadline:
+            result: Dict[str, Any] = {}
+            done = threading.Event()
+
+            def _round(payload=request) -> None:
+                result["reply"] = _relay_call("/api/relay/interactions", payload, timeout=40)
+                done.set()
+
+            threading.Thread(target=_round, daemon=True).start()
+            while not done.wait(timeout=1.0):
+                if is_interrupted():
+                    raise KeyboardInterrupt
+                if touch_activity_if_due is not None:
+                    touch_activity_if_due(activity_state, "waiting for Masko answer")
+            reply = result.get("reply")
+            if not reply or reply.get("status") != "pending":
+                break
+            wait_ms = int(max(1.0, min(25.0, deadline - time.monotonic())) * 1000)
+            request = {"id": reply.get("id"), "wait": wait_ms}
+    except KeyboardInterrupt:
+        _cancel_on_mac(body)
+        raise
+    if reply and reply.get("status") == "answered" and isinstance(reply.get("answer"), dict):
+        return reply["answer"]
+    _cancel_on_mac(body)
+    return {}
+
+
+def _flush_pending_events(limit: float) -> None:
+    """Waits, at most `limit` seconds, until the events already queued are sent."""
+    deadline = time.monotonic() + limit
+    while _PENDING.unfinished_tasks and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def _cancel_on_mac(body: Dict[str, Any]) -> None:
+    """Closes the card of a question Hermes stopped waiting for."""
+    _relay_call("/api/relay/events", {"body": {
+        "event": "masko_interaction_cancelled",
+        "session_id": body.get("session_id"),
+        "payload": {"request_id": body.get("request_id")},
+    }}, timeout=5)
+
+
+def _message_for(hook_name: str, payload: Dict[str, Any]) -> str | None:
+    if hook_name in HUMAN_INPUT_HOOKS:
+        return payload.get("prompt")
+    if hook_name == "pre_approval_request":
+        return payload.get("description") or payload.get("command")
+    if hook_name == "post_approval_response":
+        choice = payload.get("choice")
+        return f"Hermes approval: {choice}" if choice else None
+    return (
+        payload.get("user_message")
+        or payload.get("assistant_response")
+        or payload.get("error_message")
+        or payload.get("reason")
+    )
+
+
+def _post_async(body: Dict[str, Any], token: str) -> None:
+    _ensure_worker()
+    try:
+        _PENDING.put_nowait((body, token))
+    except queue.Full:
+        return
+
+
+def _ensure_worker() -> None:
+    global _WORKER_STARTED
+    if _WORKER_STARTED:
+        return
+    with _WORKER_LOCK:
+        if _WORKER_STARTED:
+            return
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        _WORKER_STARTED = True
+
+
+def _worker() -> None:
+    while True:
+        body, token = _PENDING.get()
+        try:
+            _post(body, token)
+        finally:
+            _PENDING.task_done()
+
+
+def _post(body: Dict[str, Any], token: str) -> None:
+    if body.get("event") in TITLE_HOOKS and body.get("session_id"):
+        title = _session_title(str(body["session_id"]))
+        if title:
+            body["session_title"] = title
+    if _uses_relay(token):
+        _relay_call("/api/relay/events", {"body": body}, timeout=5)
+        return
+    try:
+        data = json.dumps(_json_safe(body), separators=(",", ":")).encode("utf-8")
+        request = urllib.request.Request(
+            _endpoint("/v1/hermes/events"),
+            data=data,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
+        urllib.request.urlopen(request, timeout=0.4).read()
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+        return
+
+
+def _session_title(session_id: str) -> str | None:
+    """The title Hermes gave this conversation, read-only from its state.db.
+    Runs on the worker thread, never on Hermes's own."""
+    home = os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")
+    path = Path(home) / "state.db"
+    if not path.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.2)
+        try:
+            row = connection.execute(
+                "SELECT title FROM sessions WHERE (id = ? OR session_key = ?) AND title != '' "
+                "ORDER BY started_at DESC LIMIT 1",
+                (session_id, session_id),
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return None
+    title = row[0].strip() if row and isinstance(row[0], str) else ""
+    return title[:200] or None
+
+
+def _endpoint(path: str) -> str:
+    base_url = os.environ.get("MASKO_AGENT_URL")
+    if base_url:
+        return base_url.rstrip("/") + path
+
+    port = os.environ.get("MASKO_AGENT_PORT") or _read_masko_port()
+    if not port:
+        # No guessed port: another user's program could be listening there
+        # while Masko is not running, and would get the token.
+        raise ValueError("Masko Agent is not running")
+    return f"http://127.0.0.1:{port}{path}"
+
+
+def _read_masko_port() -> str:
+    try:
+        value = (Path.home() / ".masko-agent" / "port").read_text(encoding="utf-8").strip()
+        if value.isdigit() and 1 <= int(value) <= 65535:
+            return value
+        return ""
+    except OSError:
+        return ""
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _json_safe(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return str(value)

@@ -1,0 +1,10 @@
+{
+  "source": "compact",
+  "terminal_pid": 6816,
+  "shell_pid": 11884,
+  "hook_event_name": "SessionStart",
+  "session_id": "691f6a02-c471-479d-9671-200bddbf7e38",
+  "transcript_path": "/Users/test/.claude/projects/-Users-test-projects-masko/691f6a02-c471-479d-9671-200bddbf7e38.jsonl",
+  "model": "claude-haiku-4-5-20251001",
+  "cwd": "/Users/test/projects/masko/masko-desktop"
+}

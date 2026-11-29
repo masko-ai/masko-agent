@@ -1,0 +1,188 @@
+import Foundation
+import Network
+
+/// Claude Code connector.
+///
+/// Uses the AppStore-owned ``LocalServer`` listener, but does not bind its
+/// `onEventReceived` / `onPermissionRequest` callbacks. The
+/// shared `/hook` route now receives payloads from multiple agents
+/// (Claude Code + Codex), so dispatch lives in ``AppStore`` which knows
+/// about every connector. This source exposes `handleHookPermission`
+/// for that dispatcher to call when a Claude-shaped payload arrives.
+///
+/// # Callback wiring
+///
+/// Set `onEvent` and `onInteraction` before calling `start()` so that
+/// `handleHookPermission` can forward interactions without needing a
+/// direct `EventBus` reference:
+///
+/// ```swift
+/// source.onEvent       = { event        in registry fan-out }
+/// source.onInteraction = { interaction  in registry fan-out }
+/// try source.start()
+/// ```
+///
+/// # Permission lifecycle
+///
+/// ```
+/// curl (Claude Code hook-sender, --max-time 120)
+///       │
+///       ▼
+/// LocalServer POST /hook ──► AppStore.dispatchHookPermission
+///       │                            │ assistantClientKind == .claude
+///       │                            ▼
+///       │             ClaudeCodeSource.handleHookPermission
+///       │                            │
+///       │                            ▼
+///       │             HookConnectionTransport (answerable capabilities)
+///       │                            │
+///       │                            ▼
+///       │             onInteraction?(interaction)
+///       │                            │ suspend
+///       │                            ▼
+///       │             InteractionChannel.add(request:transport:)
+///       │                            │
+///       │                            ▼ user clicks Allow
+///       │             InteractionResolutionChannel.resolve(.allow)
+///       │                            │
+///       │                            ▼
+///       │             transport.sendDecision(.allow)
+///       │                            │
+///       ◄────────────────────────────┘
+/// curl receives HTTP 200, tool proceeds
+/// ```
+///
+/// Transport close (curl timeout): `HookConnectionTransport.onRemoteClose`
+/// fires and the interaction resolution channel clears runtime state.
+@MainActor
+final class ClaudeCodeSource: LocalHookConnector {
+    let id = "claude-code-hooks"
+
+    /// Transcript-truth monitors, one per registered Claude account root
+    /// (default `~/.claude/projects` plus each extra `CLAUDE_CONFIG_DIR`
+    /// from `ClaudeAccountRegistry`). Each tails its root's `*.jsonl` and
+    /// synthesizes a `Stop`-shaped event when a turn ends, so a missed `Stop`
+    /// hook still releases the mascot. Owned here (not in AppStore) so their
+    /// events flow through the same `onEvent` fan-out as real hooks - exactly
+    /// how `CodexSource` owns `CodexSessionMonitor`. Built once per start:
+    /// the account list can no longer change while the app runs.
+    private(set) var claudeMonitors: [ClaudeSessionMonitor] = []
+
+    /// New-transcript-bytes callback (TokenLedger wiring), applied to every
+    /// monitor.
+    var onTranscriptReadable: ((_ path: String, _ sessionId: String, _ cwd: String?) -> Void)? {
+        didSet {
+            for monitor in claudeMonitors {
+                monitor.onTranscriptReadable = onTranscriptReadable
+            }
+        }
+    }
+
+    /// Recent real-hook lifecycle timestamps keyed by `"<event>|<sessionId>"`
+    /// (e.g. `UserPromptSubmit|abc`, `Stop|abc`). The monitor's synthesized
+    /// equivalent is suppressed when a real hook fired recently for the same
+    /// session, so a healthy session is driven by the instant hook and the
+    /// transcript only fills the gap (the Claude analogue of CodexSource's
+    /// hook-vs-JSONL dedup).
+    private var hookLifecycleKeys: [String: Date] = [:]
+    private let hookDedupTTL: TimeInterval = 30
+
+    /// Called for every passive event this source produces.
+    var onEvent: ((AgentEvent) -> Void)?
+
+    /// Called when a permission interaction must be presented to the user.
+    /// The closure suspends until the user resolves the prompt.
+    var onInteraction: ((ConnectorInteraction) async -> Void)?
+
+    /// Start Claude transcript observation.
+    ///
+    /// Wire ``onEvent`` and ``onInteraction`` before calling this so that
+    /// ``handleHookPermission(event:connection:)`` can forward interactions.
+    func start() throws {
+        // Transcript monitors: synthesized turn-end Stops flow through the same
+        // onEvent fan-out as real hooks, deduped against recent real Stops.
+        // One monitor per registered Claude account root, built on the first
+        // start and kept across stop/start so a resume keeps its offsets.
+        if claudeMonitors.isEmpty {
+            claudeMonitors = makeMonitors()
+        }
+        for monitor in claudeMonitors where !monitor.isRunning {
+            monitor.start()
+        }
+    }
+
+    func stop() {
+        for monitor in claudeMonitors {
+            monitor.stop()
+        }
+    }
+
+    private func makeMonitors() -> [ClaudeSessionMonitor] {
+        ClaudeAccountRegistry.allAccounts.map { account in
+            let root = URL(fileURLWithPath: account.configDir).appendingPathComponent("projects")
+                .standardizedFileURL.resolvingSymlinksInPath()
+            let monitor = ClaudeSessionMonitor(rootURL: root)
+            monitor.onEventReceived = { [weak self] event in
+                Task { @MainActor in
+                    self?.routeMonitorEvent(event)
+                }
+            }
+            monitor.onTranscriptReadable = onTranscriptReadable
+            return monitor
+        }
+    }
+
+    func acceptsHook(_ event: AgentEvent) -> Bool {
+        event.assistantClientKind == .claude
+    }
+
+    func handleHookEvent(_ event: AgentEvent) {
+        // Record real lifecycle hooks so the monitor's synthesized equivalent
+        // for the same session is suppressed (avoids double working/clear).
+        // SessionEnd also blocks a synthesized Stop (both mean "turn over").
+        if let sessionId = event.sessionId, !sessionId.isEmpty {
+            switch event.eventType {
+            case .userPromptSubmit:
+                hookLifecycleKeys[dedupKey(.userPromptSubmit, sessionId)] = Date()
+            case .stop, .sessionEnd:
+                hookLifecycleKeys[dedupKey(.stop, sessionId)] = Date()
+            default:
+                break
+            }
+            sweepExpiredLifecycleKeys()
+        }
+        onEvent?(event)
+    }
+
+    /// Route a transcript-monitor event (synthesized UserPromptSubmit on turn
+    /// start, Stop on turn end). Suppressed when the matching real hook fired
+    /// for the same session recently, so the hook stays the instant fast path
+    /// and the monitor only fills the gap when a hook is missed.
+    private func routeMonitorEvent(_ event: AgentEvent) {
+        guard let eventType = event.eventType, let sessionId = event.sessionId else {
+            onEvent?(event)
+            return
+        }
+        if let seenAt = hookLifecycleKeys[dedupKey(eventType, sessionId)],
+           Date().timeIntervalSince(seenAt) < hookDedupTTL {
+            return
+        }
+        onEvent?(event)
+    }
+
+    private func dedupKey(_ eventType: HookEventType, _ sessionId: String) -> String {
+        "\(eventType.rawValue)|\(sessionId)"
+    }
+
+    private func sweepExpiredLifecycleKeys() {
+        let cutoff = Date().addingTimeInterval(-hookDedupTTL)
+        hookLifecycleKeys = hookLifecycleKeys.filter { $0.value >= cutoff }
+    }
+
+    /// Start a blocking permission interaction for a Claude-shaped hook
+    /// payload. Called from ``AppStore``'s `/hook` dispatcher.
+    func handleHookPermission(event: AgentEvent, connection: NWConnection) {
+        onEvent?(event)
+        presentHeldHook(event, connection: connection, capabilities: HookConnectionTransport.answerableCapabilities)
+    }
+}

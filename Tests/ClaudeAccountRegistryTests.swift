@@ -1,0 +1,275 @@
+import XCTest
+@testable import masko
+
+final class ClaudeAccountRegistryTests: XCTestCase {
+
+    private var defaults: UserDefaults!
+    private var suiteName: String!
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        suiteName = "ClaudeAccountRegistryTests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        ClaudeAccountRegistry.userDefaults = defaults
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("claude-accounts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        // Resolve /var -> /private/var so fixture paths compare equal to
+        // what directory listings and the registry's normalization return.
+        tempDir = tempDir.resolvingSymlinksInPath()
+    }
+
+    override func tearDownWithError() throws {
+        ClaudeAccountRegistry.userDefaults = .app
+        defaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    private func makeConfigDir(_ name: String) throws -> String {
+        let dir = tempDir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.path
+    }
+
+    /// Writes an extra account the way the removed editing UI saved it, so
+    /// the tests pin the stored format users still have on disk.
+    @discardableResult
+    private func saveAccount(configDir: String, colorName: String = "asagi") throws -> ClaudeAccountRegistry.Account {
+        let account = ClaudeAccountRegistry.Account(
+            id: UUID().uuidString,
+            label: URL(fileURLWithPath: configDir).lastPathComponent,
+            configDir: configDir,
+            colorName: colorName
+        )
+        let saved = ClaudeAccountRegistry.extraAccounts + [account]
+        defaults.set(try JSONEncoder().encode(saved), forKey: "claude.extraAccounts")
+        return account
+    }
+
+    // MARK: - Saved accounts
+
+    func testDefaultAccountAlwaysPresent() {
+        XCTAssertEqual(ClaudeAccountRegistry.allAccounts.count, 1)
+        XCTAssertEqual(ClaudeAccountRegistry.allAccounts[0].id, "default")
+        XCTAssertEqual(ClaudeAccountRegistry.allAccounts[0].colorName, "daidai")
+        XCTAssertFalse(ClaudeAccountRegistry.hasMultipleAccounts)
+    }
+
+    func testSavedExtraAccountIsRead() throws {
+        let dir = try makeConfigDir("claude-work")
+        let account = try saveAccount(configDir: dir)
+
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts, [account])
+        XCTAssertTrue(ClaudeAccountRegistry.hasMultipleAccounts)
+        XCTAssertEqual(ClaudeAccountRegistry.allAccounts.map(\.id), ["default", account.id])
+    }
+
+    func testDefaultAccountReadsSavedLabelAndColor() {
+        defaults.set("Main", forKey: "claude.defaultAccountLabel")
+        defaults.set("asagi", forKey: "claude.defaultAccountColor")
+        XCTAssertEqual(ClaudeAccountRegistry.defaultAccount.label, "Main")
+        XCTAssertEqual(ClaudeAccountRegistry.defaultAccount.colorName, "asagi")
+        XCTAssertEqual(ClaudeAccountRegistry.defaultAccount.configDir,
+                       ClaudeAccountRegistry.defaultConfigDir)
+    }
+
+    // MARK: - Attribution
+
+    func testTranscriptPathAttribution() throws {
+        let workDir = try makeConfigDir("claude-work")
+        let account = try saveAccount(configDir: workDir)
+
+        let workTranscript = workDir + "/projects/-Users-x-proj/abc.jsonl"
+        XCTAssertEqual(ClaudeAccountRegistry.account(forTranscriptPath: workTranscript)?.id, account.id)
+
+        let defaultTranscript = ClaudeAccountRegistry.defaultConfigDir + "/projects/-Users-x-proj/def.jsonl"
+        XCTAssertEqual(ClaudeAccountRegistry.account(forTranscriptPath: defaultTranscript)?.id, "default")
+
+        XCTAssertNil(ClaudeAccountRegistry.account(forTranscriptPath: "/somewhere/else.jsonl"))
+        XCTAssertNil(ClaudeAccountRegistry.account(forTranscriptPath: nil))
+    }
+
+    func testBadgeOnlyWithMultipleAccounts() throws {
+        let defaultTranscript = ClaudeAccountRegistry.defaultConfigDir + "/projects/-p/s.jsonl"
+
+        // Single account: never a badge, even for a resolvable path.
+        XCTAssertNil(ClaudeAccountRegistry.badge(forTranscriptPath: defaultTranscript))
+
+        let workDir = try makeConfigDir("claude-work")
+        try saveAccount(configDir: workDir)
+
+        XCTAssertEqual(
+            ClaudeAccountRegistry.badge(forTranscriptPath: defaultTranscript)?.label,
+            "Default"
+        )
+        let workBadge = ClaudeAccountRegistry.badge(
+            forTranscriptPath: workDir + "/projects/-p/s.jsonl"
+        )
+        XCTAssertEqual(workBadge?.label, "claude-work")
+        XCTAssertEqual(workBadge?.colorName, "asagi")
+        XCTAssertNil(ClaudeAccountRegistry.badge(forTranscriptPath: "/somewhere/else.jsonl"))
+    }
+
+    // MARK: - HookInstaller integration
+
+    func testClaudeConfigPointsSettingsIntoAccountDir() throws {
+        let dir = try makeConfigDir("claude-work")
+        let config = HookInstaller.claudeConfig(configDir: dir)
+        XCTAssertEqual(config.settingsPath, dir + "/settings.json")
+        XCTAssertEqual(config.id, HookInstaller.claude.id)
+        XCTAssertEqual(config.events, HookInstaller.claude.events)
+    }
+
+    func testClaudeExtraConfigsFollowRegistry() throws {
+        XCTAssertTrue(HookInstaller.claudeExtraConfigs.isEmpty)
+        let dir = try makeConfigDir("claude-work")
+        try saveAccount(configDir: dir)
+        XCTAssertEqual(HookInstaller.claudeExtraConfigs.count, 1)
+        XCTAssertEqual(
+            HookInstaller.claudeExtraConfigs[0].config.settingsPath,
+            dir + "/settings.json"
+        )
+    }
+
+    // MARK: - Plan lookup follows the account config root
+
+    func testClaudeConfigRootComesFromARegisteredAccount() throws {
+        let configRoot = try makeConfigDir("claude-work")
+        try saveAccount(configDir: configRoot)
+        let request = InteractionRequest(
+            id: UUID(),
+            transcriptPath: configRoot + "/projects/-Users-x-proj/abc.jsonl",
+            assistantDisplayName: "Claude Code"
+        )
+        XCTAssertEqual(request.claudeConfigRoot, configRoot)
+
+        let noTranscript = InteractionRequest(id: UUID(), assistantDisplayName: "Claude Code")
+        XCTAssertNil(noTranscript.claudeConfigRoot)
+    }
+
+    func testClaudeConfigRootIgnoresUnregisteredAndEscapingPaths() throws {
+        let configRoot = try makeConfigDir("claude-work")
+        try saveAccount(configDir: configRoot)
+        for path in [
+            "/Users/x/unregistered/projects/p/abc.jsonl",
+            configRoot + "/projects/../../../etc/passwd",
+            "relative/projects/p/abc.jsonl",
+        ] {
+            let request = InteractionRequest(id: UUID(), transcriptPath: path, assistantDisplayName: "Claude Code")
+            XCTAssertNil(request.claudeConfigRoot, path)
+        }
+    }
+
+    private func makePlanFixture(_ name: String, transcriptText: String) throws -> (configRoot: String, transcript: String) {
+        let configRoot = try makeConfigDir(name)
+        let projectsDir = configRoot + "/projects/-Users-x-proj"
+        try FileManager.default.createDirectory(atPath: projectsDir, withIntermediateDirectories: true)
+        let transcriptPath = projectsDir + "/session.jsonl"
+        try transcriptText.write(toFile: transcriptPath, atomically: true, encoding: .utf8)
+        return (configRoot, transcriptPath)
+    }
+
+    func testFindPlanPathResolvesAgainstAccountConfigRoot() throws {
+        let fixture = try makePlanFixture(
+            "claude-work",
+            transcriptText: #"{"text":"Wrote plan to claude-work/plans/my-plan-1.md"}"#
+        )
+        let plansDir = fixture.configRoot + "/plans"
+        try FileManager.default.createDirectory(atPath: plansDir, withIntermediateDirectories: true)
+        let planPath = plansDir + "/my-plan-1.md"
+        try "the plan".write(toFile: planPath, atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(
+            InteractionRequest.findPlanPath(inTranscript: fixture.transcript, configRoot: fixture.configRoot),
+            planPath
+        )
+        // The transcript must lie under the account's projects folder.
+        XCTAssertNil(InteractionRequest.findPlanPath(
+            inTranscript: fixture.transcript,
+            configRoot: try makeConfigDir("other-account")
+        ))
+    }
+
+    func testPlanSymlinkedOutsideTheAccountIsNotRead() throws {
+        let fixture = try makePlanFixture(
+            "claude-work",
+            transcriptText: #"{"text":"Wrote plan to claude-work/plans/evil-plan.md"}"#
+        )
+        let secret = tempDir.appendingPathComponent("secret.txt")
+        try "secret".write(to: secret, atomically: true, encoding: .utf8)
+        let plansDir = fixture.configRoot + "/plans"
+        try FileManager.default.createDirectory(atPath: plansDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: plansDir + "/evil-plan.md",
+            withDestinationPath: secret.path
+        )
+        try saveAccount(configDir: fixture.configRoot)
+
+        XCTAssertNil(InteractionRequest.findPlanPath(inTranscript: fixture.transcript, configRoot: fixture.configRoot))
+        let request = InteractionRequest(
+            id: UUID(),
+            toolName: "ExitPlanMode",
+            transcriptPath: fixture.transcript,
+            assistantDisplayName: "Claude Code"
+        )
+        XCTAssertNil(request.planFileContent)
+    }
+
+    func testPlanFileContentReadsTheVerifiedAccountPlan() throws {
+        let fixture = try makePlanFixture(
+            "claude-work",
+            transcriptText: #"{"text":"Wrote plan to claude-work/plans/my-plan-1.md"}"#
+        )
+        let plansDir = fixture.configRoot + "/plans"
+        try FileManager.default.createDirectory(atPath: plansDir, withIntermediateDirectories: true)
+        try "  the plan \n".write(toFile: plansDir + "/my-plan-1.md", atomically: true, encoding: .utf8)
+        try saveAccount(configDir: fixture.configRoot)
+
+        let request = InteractionRequest(
+            id: UUID(),
+            toolName: "ExitPlanMode",
+            transcriptPath: fixture.transcript,
+            assistantDisplayName: "Claude Code"
+        )
+        XCTAssertEqual(request.planFileContent, "the plan")
+    }
+
+    func testPlanTextInToolInputWins() {
+        let request = InteractionRequest(
+            id: UUID(),
+            toolName: "ExitPlanMode",
+            toolInput: ["plan": AnyCodable("1. Inspect")],
+            transcriptPath: "/nowhere/projects/p/s.jsonl",
+            assistantDisplayName: "Claude Code"
+        )
+        XCTAssertEqual(request.planFileContent, "1. Inspect")
+    }
+
+    func testReadLatestPlanFileScopedToConfigRoot() throws {
+        let configRoot = try makeConfigDir("claude-work")
+        let plansDir = configRoot + "/plans"
+        try FileManager.default.createDirectory(atPath: plansDir, withIntermediateDirectories: true)
+        try "account plan".write(toFile: plansDir + "/plan.md", atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(
+            InteractionRequest.readLatestPlanFile(transcriptPath: nil, configRoot: configRoot),
+            "account plan"
+        )
+    }
+
+    func testReadLatestPlanFileUsesThePlansFolderNextToTheTranscript() throws {
+        let fixture = try makePlanFixture("claude-work", transcriptText: "{}")
+        let projectPlans = fixture.configRoot + "/projects/-Users-x-proj/plans"
+        try FileManager.default.createDirectory(atPath: projectPlans, withIntermediateDirectories: true)
+        try "project plan".write(toFile: projectPlans + "/plan.md", atomically: true, encoding: .utf8)
+        // A plan of another project is never picked, whatever the cwd says.
+        let otherPlans = fixture.configRoot + "/projects/-Users-x-other/plans"
+        try FileManager.default.createDirectory(atPath: otherPlans, withIntermediateDirectories: true)
+        try "other plan".write(toFile: otherPlans + "/newer.md", atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(
+            InteractionRequest.readLatestPlanFile(transcriptPath: fixture.transcript, configRoot: fixture.configRoot),
+            "project plan"
+        )
+    }
+}

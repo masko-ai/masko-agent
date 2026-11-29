@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import masko_code
+@testable import masko
 
 final class CodexInteractiveBridgeTests: XCTestCase {
     func testFocusSelectsProcessByMatchingCwd() {
@@ -18,7 +18,7 @@ final class CodexInteractiveBridgeTests: XCTestCase {
         ]
 
         var activatedPid: Int?
-        let ok = CodexInteractiveBridge.focus(event: event, processInfos: processes) { pid in
+        let ok = CodexInteractiveBridge.focus(target: target(for: event), processInfos: processes) { pid in
             activatedPid = pid
             return true
         }
@@ -41,7 +41,7 @@ final class CodexInteractiveBridgeTests: XCTestCase {
             CodexInteractiveBridge.ProcessInfo(pid: 21, cwd: "/b", tty: "/dev/ttys004"),
         ]
 
-        let ok = CodexInteractiveBridge.focus(event: event, processInfos: processes) { _ in
+        let ok = CodexInteractiveBridge.focus(target: target(for: event), processInfos: processes) { _ in
             XCTFail("Activator should not be called when process selection is ambiguous")
             return false
         }
@@ -64,7 +64,7 @@ final class CodexInteractiveBridgeTests: XCTestCase {
         ]
 
         var activatedPid: Int?
-        let ok = CodexInteractiveBridge.focus(event: event, processInfos: processes) { pid in
+        let ok = CodexInteractiveBridge.focus(target: target(for: event), processInfos: processes) { pid in
             activatedPid = pid
             return true
         }
@@ -83,7 +83,7 @@ final class CodexInteractiveBridgeTests: XCTestCase {
         )
 
         let ok = CodexInteractiveBridge.focus(
-            event: event,
+            target: target(for: event),
             processInfos: [CodexInteractiveBridge.ProcessInfo(pid: 42, cwd: "/Users/test/project", tty: "/dev/ttys009")]
         ) { _ in
             XCTFail("Activator should not be called for Claude events")
@@ -91,5 +91,14 @@ final class CodexInteractiveBridgeTests: XCTestCase {
         }
 
         XCTAssertFalse(ok)
+    }
+
+    /// The target TerminalFocusChannel builds from a hook event.
+    private func target(for event: AgentEvent) -> TerminalFocusTarget {
+        TerminalFocusTarget(
+            projectDir: event.cwd,
+            source: event.source,
+            prefersNewestInteractiveCodexProcess: event.assistantClientKind == .codexDesktop
+        )
     }
 }

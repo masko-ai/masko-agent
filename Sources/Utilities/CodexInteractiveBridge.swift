@@ -9,9 +9,6 @@ enum CodexInteractiveBridge {
         let tty: String?
     }
 
-    /// Background replies are not supported via this bridge.
-    static let supportsBackgroundReplies = false
-
     private static let codexProcessMatchers: [[String]] = [
         ["-x", "codex"],
         ["-x", "Codex"],
@@ -43,51 +40,44 @@ enum CodexInteractiveBridge {
 
         // Walk up process tree to find shell and terminal app
         var shellPid: Int?
-        var current = codexPid
-        for _ in 0..<20 {
-            let ppidStr = runCommand("/bin/ps", arguments: ["-o", "ppid=", "-p", "\(current)"])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let ppid = Int(ppidStr), ppid > 1 else { break }
-            let comm = runCommand("/bin/ps", arguments: ["-o", "comm=", "-p", "\(ppid)"])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = (comm as NSString).lastPathComponent
+        var context: TerminalContext?
+        walkAncestors(from: codexPid) { ppid, name in
             if shellNames.contains(name) {
                 shellPid = ppid
             }
-            if terminalAppNames.contains(name) {
-                return TerminalContext(terminalPid: ppid, shellPid: shellPid)
-            }
-            current = ppid
+            guard terminalAppNames.contains(name) else { return false }
+            context = TerminalContext(terminalPid: ppid, shellPid: shellPid)
+            return true
         }
-        return nil
+        return context
     }
 
     static func focus(
-        event: AgentEvent,
+        target: TerminalFocusTarget,
         processInfos: [ProcessInfo]? = nil,
         activator: ((Int) -> Bool)? = nil
     ) -> Bool {
-        guard AgentSource(rawSource: event.source) == .codex else { return false }
+        guard AgentSource(rawSource: target.source) == .codex else { return false }
 
         let infos = processInfos ?? runningCodexProcesses()
-        guard let target = selectProcess(for: event, from: infos) else {
+        guard let process = selectProcess(for: target, from: infos) else {
             return false
         }
 
         let activate = activator ?? defaultActivator
-        let success = activate(target.pid)
+        let success = activate(process.pid)
         if success {
-            print("[masko-desktop] Codex bridge focused pid=\(target.pid)")
+            print("[masko-agent] Codex bridge focused pid=\(process.pid)")
         } else {
-            print("[masko-desktop] Codex bridge failed to focus pid=\(target.pid)")
+            print("[masko-agent] Codex bridge failed to focus pid=\(process.pid)")
         }
         return success
     }
 
-    static func selectProcess(for event: AgentEvent, from infos: [ProcessInfo]) -> ProcessInfo? {
+    static func selectProcess(for target: TerminalFocusTarget, from infos: [ProcessInfo]) -> ProcessInfo? {
         guard !infos.isEmpty else { return nil }
 
-        if let cwd = normalized(path: event.cwd) {
+        if let cwd = normalized(path: target.projectDir) {
             let matched = infos.filter { normalized(path: $0.cwd) == cwd }
             if matched.count == 1 {
                 return matched.first
@@ -109,7 +99,7 @@ enum CodexInteractiveBridge {
 
         // Desktop sessions are frequently launched without a reliable cwd match.
         // Prefer the newest interactive TTY process so mascot "open terminal" still works.
-        if event.assistantClientKind == .codexDesktop,
+        if target.prefersNewestInteractiveCodexProcess,
            let newestTTY = ttyInfos.max(by: { $0.pid < $1.pid }) {
             return newestTTY
         }
@@ -187,48 +177,42 @@ enum CodexInteractiveBridge {
     ]
 
     /// Walk up the process tree from a CLI PID to find the enclosing terminal/IDE app.
+    /// "Codex" is included so a codex_cli_rs child running inside Codex Desktop resolves to the GUI app.
     private static let terminalAppNames: Set<String> = [
         "Terminal", "iTerm2", "wezterm-gui", "kitty", "Cursor", "Code",
         "Windsurf", "ghostty", "alacritty", "Warp", "Zed",
         "pycharm", "idea", "webstorm", "goland", "clion", "phpstorm",
         "rubymine", "rider",
+        "Codex",
     ]
 
     private static func findTerminalAncestor(of pid: Int) -> Int? {
+        var terminalPid: Int?
+        walkAncestors(from: pid) { ppid, name in
+            guard terminalAppNames.contains(name) else { return false }
+            terminalPid = ppid
+            return true
+        }
+        return terminalPid
+    }
+
+    /// Visits the parents of `pid`, nearest first, with each one's process
+    /// name, until `visit` returns true. Stops at launchd or after 20 levels.
+    private static func walkAncestors(from pid: Int, visit: (_ pid: Int, _ name: String) -> Bool) {
         var current = pid
-        for _ in 0..<20 { // safety limit
+        for _ in 0..<20 {
             let ppidStr = runCommand("/bin/ps", arguments: ["-o", "ppid=", "-p", "\(current)"])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let ppid = Int(ppidStr), ppid > 1 else { return nil }
+            guard let ppid = Int(ppidStr), ppid > 1 else { return }
             let comm = runCommand("/bin/ps", arguments: ["-o", "comm=", "-p", "\(ppid)"])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = (comm as NSString).lastPathComponent
-            if terminalAppNames.contains(name) {
-                return ppid
-            }
+            if visit(ppid, (comm as NSString).lastPathComponent) { return }
             current = ppid
         }
-        return nil
     }
 
     private static func runCommand(_ launchPath: String, arguments: [String]) -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: launchPath)
-        process.arguments = arguments
-
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return "" }
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
-        } catch {
-            return ""
-        }
+        Subprocess.output(launchPath, arguments) ?? ""
     }
 
     private static func normalized(path: String?) -> String? {

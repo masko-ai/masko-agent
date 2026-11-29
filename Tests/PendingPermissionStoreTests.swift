@@ -1,47 +1,81 @@
 import Foundation
 import XCTest
-@testable import masko_code
+@testable import masko
 
-final class PendingPermissionStoreTests: XCTestCase {
+@MainActor
+final class NotificationStoreTests: XCTestCase {
     func testResolveAllowSendsDecision() throws {
-        let store = PendingPermissionStore()
-        defer { store.stopTimers() }
+        let sandbox = TestSandbox()
+        let store = NotificationStore(storageDirectory: sandbox.directory)
+        defer { store.stopTimers(); sandbox.cleanup() }
 
         let transport = MockTransport()
         let event = makeCodexPermissionEvent(toolUseId: "call_1", cmd: "git push")
-        store.add(event: event, transport: transport)
+        store.controlInteractionChannel.add(event: event, transport: transport)
 
         let id = try XCTUnwrap(store.pending.first?.id)
-        store.resolve(id: id, decision: .allow)
+        store.controlResponseResolver.resolve(id: id, kind: .decision(.allow, isExpired: false))
 
         XCTAssertEqual(transport.decisions, [.allow])
         XCTAssertEqual(store.pending.count, 0)
     }
 
-    func testAddSkipsDuplicateToolUseId() {
-        let store = PendingPermissionStore()
-        defer { store.stopTimers() }
+    func testRemoteCloseMarksPermissionExpired() async throws {
+        let sandbox = TestSandbox()
+        let store = NotificationStore(storageDirectory: sandbox.directory)
+        defer { store.stopTimers(); sandbox.cleanup() }
+
+        let transport = MockResponseTransport()
+        let event = makeCodexPermissionEvent(toolUseId: "call_timeout", cmd: "git push")
+        store.controlInteractionChannel.add(event: event, transport: transport)
+        let id = try XCTUnwrap(store.pending.first?.id)
+
+        var resolvedOutcome: ResolutionOutcome?
+        _ = store.controlInteractionLifecycleEvents.onResolved { _, outcome in
+            resolvedOutcome = outcome
+        }
+
+        await Task.yield()
+        await Task.yield()
+        transport.simulateRemoteClose()
+
+        for _ in 0..<150 {
+            if store.pending.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTAssertEqual(resolvedOutcome, .expired)
+        XCTAssertEqual(store.history.first(where: { $0.id == id })?.resolution, .expired)
+    }
+
+    func testAddSkipsDuplicateToolUseId() throws {
+        let sandbox = TestSandbox()
+        let store = NotificationStore(storageDirectory: sandbox.directory)
+        defer { store.stopTimers(); sandbox.cleanup() }
 
         let first = makeCodexPermissionEvent(toolUseId: "call_dup", cmd: "git push")
         let second = makeCodexPermissionEvent(toolUseId: "call_dup", cmd: "git pull")
 
-        store.add(event: first, transport: MockTransport())
-        store.add(event: second, transport: MockTransport())
+        store.controlInteractionChannel.add(event: first, transport: MockTransport())
+        store.controlInteractionChannel.add(event: second, transport: MockTransport())
 
         XCTAssertEqual(store.pending.count, 1)
-        XCTAssertEqual(store.pending.first?.event.toolInput?["cmd"]?.stringValue, "git push")
+        let id = try XCTUnwrap(store.pending.first?.id)
+        let details = try XCTUnwrap(store.activeInteractionExecution(for: id))
+        XCTAssertEqual(details.request.toolInputValues["cmd"] as? String, "git push")
     }
 
     func testResolveWithAnswersSendsUpdatedInput() throws {
-        let store = PendingPermissionStore()
-        defer { store.stopTimers() }
+        let sandbox = TestSandbox()
+        let store = NotificationStore(storageDirectory: sandbox.directory)
+        defer { store.stopTimers(); sandbox.cleanup() }
 
         let transport = MockTransport()
         let event = makeCodexPermissionEvent(toolUseId: "call_3", cmd: "scripts/codex-mascot-smoke.sh")
-        store.add(event: event, transport: transport)
+        store.controlInteractionChannel.add(event: event, transport: transport)
         let id = try XCTUnwrap(store.pending.first?.id)
 
-        store.resolveWithAnswers(id: id, answers: ["q1": "yes"])
+        store.controlResponseResolver.resolve(id: id, kind: .answers(["q1": "yes"]))
 
         let sent = try XCTUnwrap(transport.updatedInputs.first)
         let answers = sent["answers"] as? [String: String]
@@ -50,15 +84,16 @@ final class PendingPermissionStoreTests: XCTestCase {
     }
 
     func testResolveWithFeedbackSendsUpdatedInput() throws {
-        let store = PendingPermissionStore()
-        defer { store.stopTimers() }
+        let sandbox = TestSandbox()
+        let store = NotificationStore(storageDirectory: sandbox.directory)
+        defer { store.stopTimers(); sandbox.cleanup() }
 
         let transport = MockTransport()
         let event = makeCodexPermissionEvent(toolUseId: "call_4", cmd: "update plan")
-        store.add(event: event, transport: transport)
+        store.controlInteractionChannel.add(event: event, transport: transport)
         let id = try XCTUnwrap(store.pending.first?.id)
 
-        store.resolveWithFeedback(id: id, feedback: "Please trim this down.")
+        store.controlResponseResolver.resolve(id: id, kind: .feedback("Please trim this down."))
 
         let sent = try XCTUnwrap(transport.updatedInputs.first)
         XCTAssertEqual(sent["userFeedback"] as? String, "Please trim this down.")
@@ -66,18 +101,19 @@ final class PendingPermissionStoreTests: XCTestCase {
     }
 
     func testResolveWithPermissionsSendsUpdatedPermissions() throws {
-        let store = PendingPermissionStore()
-        defer { store.stopTimers() }
+        let sandbox = TestSandbox()
+        let store = NotificationStore(storageDirectory: sandbox.directory)
+        defer { store.stopTimers(); sandbox.cleanup() }
 
         let transport = MockTransport()
         let event = makeCodexPermissionEvent(toolUseId: "call_5", cmd: "git push")
-        store.add(event: event, transport: transport)
+        store.controlInteractionChannel.add(event: event, transport: transport)
         let id = try XCTUnwrap(store.pending.first?.id)
 
         let suggestions = [
             PermissionSuggestion(type: "setMode", destination: "session", behavior: nil, rules: nil, mode: "acceptEdits"),
         ]
-        store.resolveWithPermissions(id: id, suggestions: suggestions)
+        store.controlResponseResolver.resolve(id: id, kind: .permissions(suggestions))
 
         let sent = try XCTUnwrap(transport.updatedPermissions.first)
         XCTAssertEqual(sent.count, 1)
@@ -86,33 +122,24 @@ final class PendingPermissionStoreTests: XCTestCase {
     }
 
     func testToolInputPreviewPrefersCodexCmdField() {
-        let permission = PendingPermission(
-            id: UUID(),
-            event: makeCodexPermissionEvent(toolUseId: "call_preview", cmd: "git push origin feat/codex-support"),
-            transport: MockTransport(),
-            receivedAt: Date(),
-            resolvedToolUseId: "call_preview"
+        let permission = InteractionRequest(
+            agentEvent: makeCodexPermissionEvent(toolUseId: "call_preview", cmd: "git push origin feat/codex-support")
         )
 
         XCTAssertEqual(permission.toolInputPreview, "git push origin feat/codex-support")
     }
 
     func testFullToolInputTextPrefersCodexCmdField() {
-        let permission = PendingPermission(
-            id: UUID(),
-            event: makeCodexPermissionEvent(toolUseId: "call_full", cmd: "scripts/codex-mascot-smoke.sh"),
-            transport: MockTransport(),
-            receivedAt: Date(),
-            resolvedToolUseId: "call_full"
+        let permission = InteractionRequest(
+            agentEvent: makeCodexPermissionEvent(toolUseId: "call_full", cmd: "scripts/codex-mascot-smoke.sh")
         )
 
         XCTAssertEqual(permission.fullToolInputText, "scripts/codex-mascot-smoke.sh")
     }
 
     func testAskUserQuestionPreviewSupportsGenericQuestionArrayPayload() {
-        let permission = PendingPermission(
-            id: UUID(),
-            event: AgentEvent(
+        let permission = InteractionRequest(
+            agentEvent: AgentEvent(
                 hookEventName: HookEventType.permissionRequest.rawValue,
                 sessionId: "session-question-preview",
                 cwd: "/tmp/project",
@@ -127,19 +154,15 @@ final class PendingPermissionStoreTests: XCTestCase {
                 ],
                 toolUseId: "call_question_preview",
                 source: "codex-cli"
-            ),
-            transport: MockTransport(),
-            receivedAt: Date(),
-            resolvedToolUseId: "call_question_preview"
+            )
         )
 
         XCTAssertEqual(permission.toolInputPreview, "Which remote should we use?")
     }
 
     func testAskUserQuestionFullTextSupportsGenericQuestionArrayPayload() {
-        let permission = PendingPermission(
-            id: UUID(),
-            event: AgentEvent(
+        let permission = InteractionRequest(
+            agentEvent: AgentEvent(
                 hookEventName: HookEventType.permissionRequest.rawValue,
                 sessionId: "session-question-full",
                 cwd: "/tmp/project",
@@ -158,10 +181,7 @@ final class PendingPermissionStoreTests: XCTestCase {
                 ],
                 toolUseId: "call_question_full",
                 source: "codex-cli"
-            ),
-            transport: MockTransport(),
-            receivedAt: Date(),
-            resolvedToolUseId: "call_question_full"
+            )
         )
 
         XCTAssertEqual(
