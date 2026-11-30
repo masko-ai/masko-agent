@@ -1,46 +1,6 @@
 import XCTest
 @testable import masko
 
-/// Verifies the default `sendChoice` implementation on ``ResponseTransport``
-/// maps named choices to decisions. Existing Claude transports don't
-/// implement `sendChoice` directly — they rely on this default so the
-/// new plugin-ask codepath does not crash when it reuses a Claude
-/// transport.
-///
-/// Note: ``MockResponseTransport.sendDecision`` is `nonisolated` and
-/// appends via a `Task @MainActor` hop, so each test must yield to
-/// the main actor before asserting on `decisionCalls`.
-@MainActor
-final class ResponseTransportChoiceTests: XCTestCase {
-
-    private func waitForDispatch() async {
-        await Task.yield()
-        await Task.yield()
-    }
-
-    func testDefaultSendChoiceRoutesDenyLabelToDecisionDeny() async {
-        let transport = MockResponseTransport()
-        transport.sendChoice(label: "deny", text: nil)
-        await waitForDispatch()
-        XCTAssertEqual(transport.decisionCalls, [.deny])
-    }
-
-    func testDefaultSendChoiceRoutesDenyLabelCaseInsensitively() async {
-        let transport = MockResponseTransport()
-        transport.sendChoice(label: "DENY", text: nil)
-        await waitForDispatch()
-        XCTAssertEqual(transport.decisionCalls, [.deny])
-    }
-
-    func testDefaultSendChoiceRoutesAllOtherLabelsToDecisionAllow() async {
-        let transport = MockResponseTransport()
-        transport.sendChoice(label: "yes", text: nil)
-        transport.sendChoice(label: nil, text: "free text")
-        await waitForDispatch()
-        XCTAssertEqual(transport.decisionCalls, [.allow, .allow])
-    }
-}
-
 final class InteractionResponseHandlerTests: XCTestCase {
     private func request() -> InteractionRequest {
         InteractionRequest(

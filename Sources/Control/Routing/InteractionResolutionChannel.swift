@@ -46,32 +46,10 @@ extension InteractionEnding {
 }
 
 @MainActor
-protocol InteractionResolutionBackend: AnyObject {
-    var activeInteractionRequestCount: Int { get }
-    var activeInteractionTransportCount: Int { get }
-    var resolvableActiveInteractionIDs: [UUID] { get }
-
-    func activeInteractionExecution(for id: UUID) -> ActiveInteractionExecution?
-    func activeInteractionReleasePreviewIsActive(for id: UUID) -> Bool
-    func markActiveInteractionReleasePreviewActive(for id: UUID)
-    func removeActiveInteractionRuntimeState(for id: UUID)
-
-    func askExecution(for id: UUID) -> AskInteractionExecution?
-    func removeAskExecution(for id: UUID) -> AskInteractionExecution?
-
-    func removeCollapsedInteraction(id: UUID)
-    func collapseInteraction(id: UUID)
-    func expandInteraction(id: UUID)
-    func completeInteractionRow(id: UUID, outcome: ResolutionOutcome, markRead: Bool)
-    func interactionMutationDidComplete()
-    func interactionDidResolve(resolution: InteractionResolution, outcome: ResolutionOutcome)
-}
-
-@MainActor
 final class InteractionResolutionChannel {
-    private weak var backend: (any InteractionResolutionBackend)?
+    private weak var backend: NotificationStore?
 
-    init(backend: any InteractionResolutionBackend) {
+    init(backend: NotificationStore) {
         self.backend = backend
     }
 
@@ -94,19 +72,6 @@ final class InteractionResolutionChannel {
             .reporting(for: execution.resolution.requestId) {
                 backend.interactionDidResolve(resolution: execution.resolution, outcome: outcome)
             }
-    }
-
-    func resolveAsk(id: UUID, choice: String?, text: String?) {
-        guard let backend,
-              let execution = backend.askExecution(for: id) else { return }
-        execution.sendChoice(label: choice, text: text)
-        finishAsk(id: id, outcome: .allowed, backend: backend)
-    }
-
-    func cancelAsk(id: UUID) {
-        guard let backend,
-              backend.askExecution(for: id) != nil else { return }
-        finishAsk(id: id, outcome: .unknown, backend: backend)
     }
 
     func releaseToNativePromptPreview(id: UUID) {
@@ -149,7 +114,7 @@ final class InteractionResolutionChannel {
         outcome: ResolutionOutcome,
         ending: InteractionEnding,
         markRead: Bool,
-        backend: any InteractionResolutionBackend,
+        backend: NotificationStore,
         execution existingExecution: ActiveInteractionExecution? = nil
     ) {
         guard let execution = existingExecution ?? backend.activeInteractionExecution(for: id) else {
@@ -197,11 +162,4 @@ final class InteractionResolutionChannel {
             resolve(id: id, kind: .decision(decision, isExpired: false))
         }
     }
-
-    private func finishAsk(id: UUID, outcome: ResolutionOutcome, backend: any InteractionResolutionBackend) {
-        _ = backend.removeAskExecution(for: id)
-        backend.completeInteractionRow(id: id, outcome: outcome, markRead: true)
-        backend.interactionMutationDidComplete()
-    }
-
 }

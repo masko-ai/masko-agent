@@ -15,7 +15,6 @@ protocol MascotHUDLayoutHost: AnyObject {
     func setMascotFrameForHUD(_ frame: NSRect, animated: Bool)
     func setPermissionPanelFrameForHUD(_ frame: NSRect)
     func syncMascotRuntimeAfterResize(side: CGFloat, origin: CGPoint)
-    func syncMascotDebugInsetsAfterResize()
 }
 
 /// Resizes the mascot panel and places the permission panel next to it.
@@ -59,7 +58,6 @@ final class MascotHUDLayout {
         )
         host?.setMascotFrameForHUD(newFrame, animated: animated)
         host?.syncMascotRuntimeAfterResize(side: side, origin: newFrame.origin)
-        host?.syncMascotDebugInsetsAfterResize()
         scheduleReposition()
     }
 

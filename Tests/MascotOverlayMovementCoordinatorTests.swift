@@ -9,7 +9,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         var hudCount = 0
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { panel },
-            runtime: { nil },
             currentSizePixels: { 120 },
             savePosition: { saveCount += 1 },
             scheduleHUDReposition: { hudCount += 1 }
@@ -28,7 +27,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         var hudCount = 0
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { panel },
-            runtime: { nil },
             currentSizePixels: { 120 },
             savePosition: { saveCount += 1 },
             scheduleHUDReposition: { hudCount += 1 }
@@ -45,7 +43,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         let engine = PhysicsEngine()
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { nil },
-            runtime: { nil },
             currentSizePixels: { 120 },
             savePosition: {},
             scheduleHUDReposition: {}
@@ -62,7 +59,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         let engine = PhysicsEngine()
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { panel },
-            runtime: { nil },
             currentSizePixels: { 120 },
             savePosition: {},
             scheduleHUDReposition: {}
@@ -85,7 +81,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         var events: [String] = []
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { panel },
-            runtime: { nil },
             currentSizePixels: { 160 },
             savePosition: { events.append("save") },
             scheduleHUDReposition: { events.append("hud") },
@@ -111,7 +106,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         var events: [String] = []
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { panel },
-            runtime: { nil },
             currentSizePixels: { 160 },
             savePosition: { events.append("save") },
             scheduleHUDReposition: { events.append("hud") },
@@ -128,7 +122,6 @@ final class MascotOverlayMovementCoordinatorTests: XCTestCase {
         var events: [String] = []
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { nil },
-            runtime: { nil },
             currentSizePixels: { 160 },
             savePosition: { events.append("save") },
             scheduleHUDReposition: { events.append("hud") },

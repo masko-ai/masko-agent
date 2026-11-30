@@ -144,7 +144,7 @@ final class MascotLauncherPlayerTests: XCTestCase {
         let log = EventLog()
         let cache = VideoCache(
             cacheDir: FileManager.default.temporaryDirectory.appendingPathComponent("launch-\(UUID().uuidString)"),
-            downloader: OfflineDownloader(),
+            downloader: OfflineVideoDownloader(),
             validateVideo: { _ in true }
         )
         let builder = PlayerBuilderSpy(log: log, keep: { [weak self] in self?.panels.append(contentsOf: $0) })
@@ -302,7 +302,7 @@ private final class PlayerLaunchSurface: MascotLaunchSurface {
     var sizePixels: Int { 160 }
     func context(sidePixels: Int) -> MascotOverlayConstructionContext {
         MascotOverlayConstructionContext(
-            saved: MascotOverlayConstructionSpec.SavedPreferences(sidePixels: sidePixels, savedOrigin: .zero, savedOpacity: 1, hasSavedOrigin: false),
+            saved: MascotOverlayConstructionSpec.SavedPreferences(sidePixels: sidePixels, savedOrigin: .zero, hasSavedOrigin: false),
             screenFrame: NSRect(x: 0, y: 0, width: 800, height: 600)
         )
     }
@@ -311,7 +311,6 @@ private final class PlayerLaunchSurface: MascotLaunchSurface {
         log.values.append("prepare")
         current?.tearDown()
     }
-    func reassert() {}
     func commit(_ runtime: MascotLaunchCommit) {
         log.values.append(runtime.runtime == nil ? "commit:none" : "commit:player")
     }
@@ -386,23 +385,10 @@ private final class PlayerBuilderSpy: MascotPanelBuilding {
     }
 }
 
-private struct OfflineDownloader: VideoDownloading {
-    func download(
-        from url: URL,
-        to stagingURL: URL,
-        progress: @escaping @Sendable (Int64, Int64?) -> Void
-    ) async throws -> VideoDownloadResponse {
-        throw URLError(.notConnectedToInternet)
-    }
-}
-
 @MainActor
 private final class SessionReader: ControlSessionReading {
     var sessions: [AgentSession] = []
     var activeSessions: [AgentSession] { [] }
-    var runningSessions: [AgentSession] { [] }
-    var totalActiveSubagents: Int { 0 }
-    var totalCompactCount: Int { 0 }
 }
 
 @MainActor
@@ -415,7 +401,6 @@ private final class HUDHost: MascotHUDLayoutHost {
     func setMascotFrameForHUD(_ frame: NSRect, animated: Bool) {}
     func setPermissionPanelFrameForHUD(_ frame: NSRect) {}
     func syncMascotRuntimeAfterResize(side: CGFloat, origin: CGPoint) {}
-    func syncMascotDebugInsetsAfterResize() {}
 }
 
 @MainActor

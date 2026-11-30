@@ -13,11 +13,6 @@ protocol MascotPermissionPanelLifecycleHost: AnyObject {
 
 @MainActor
 final class MascotPermissionPanelLifecycleCoordinator {
-    enum ActiveRequestChangeBehavior {
-        case repositionOnly
-        case repositionAndDismissResolvedExpandedRequest
-    }
-
     typealias Scheduler = (@escaping @MainActor () -> Void) -> Void
 
     private weak var host: MascotPermissionPanelLifecycleHost?
@@ -38,10 +33,10 @@ final class MascotPermissionPanelLifecycleCoordinator {
         self.scheduleActiveRequestChange = scheduleActiveRequestChange
     }
 
-    func replaceHandlers(onActiveRequestsChanged behavior: ActiveRequestChangeBehavior) {
+    func replaceHandlers() {
         inputCoordinator.replaceHandlers(
             onActiveRequestsChanged: { [weak self] in
-                self?.handleActiveRequestsChanged(behavior)
+                self?.handleActiveRequestsChanged()
             },
             onRequestTextInputFocus: { [weak self] in
                 self?.focusTextInput()
@@ -49,19 +44,13 @@ final class MascotPermissionPanelLifecycleCoordinator {
         )
     }
 
-    private func handleActiveRequestsChanged(_ behavior: ActiveRequestChangeBehavior) {
+    private func handleActiveRequestsChanged() {
         scheduleActiveRequestChange { [weak self] in
             guard let self, let host = self.host else { return }
             host.schedulePermissionPanelLifecycleReposition()
-
-            switch behavior {
-            case .repositionOnly:
-                break
-            case .repositionAndDismissResolvedExpandedRequest:
-                host.dismissResolvedExpandedRequestForLifecycle(
-                    activeRequestIds: host.activeRequestIDsForLifecycle
-                )
-            }
+            host.dismissResolvedExpandedRequestForLifecycle(
+                activeRequestIds: host.activeRequestIDsForLifecycle
+            )
         }
     }
 

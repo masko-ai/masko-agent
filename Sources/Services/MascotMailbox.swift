@@ -174,11 +174,6 @@ final class MascotMailboxPoller {
         }
     }
 
-    func stop() {
-        task?.cancel()
-        task = nil
-    }
-
     /// One look at the mailbox; false when masko.ai could not answer.
     @discardableResult
     func check() async -> Bool {

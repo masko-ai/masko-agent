@@ -16,13 +16,7 @@ enum MascotFixtures {
             target: "idle",
             isLoop: true,
             duration: 2,
-            conditions: nil,
-            conditionGroups: nil,
-            videos: MaskoAnimationVideos(webm: nil, hevc: "https://example.invalid/\(name)/idle.mov"),
-            priority: nil,
-            speed: nil,
-            sound: nil,
-            movement: nil
+            videos: MaskoAnimationVideos(webm: nil, hevc: "https://example.invalid/\(name)/idle.mov")
         )
         let reactionEdges = inputs.enumerated().map { index, input in
             MaskoAnimationEdge(
@@ -32,12 +26,8 @@ enum MascotFixtures {
                 isLoop: false,
                 duration: 1,
                 conditions: [MaskoAnimationCondition(input: input)],
-                conditionGroups: nil,
                 videos: MaskoAnimationVideos(webm: nil, hevc: "https://example.invalid/\(name)/to-\(index).mov"),
-                priority: 10,
-                speed: nil,
-                sound: nil,
-                movement: nil
+                priority: 10
             )
         }
         let declared = declaredInputs.map {
@@ -51,8 +41,58 @@ enum MascotFixtures {
             nodes: [MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil)]
                 + inputs.indices.map { MaskoAnimationNode(id: "pose-\($0)", name: "Pose \($0)", transparentThumbnailUrl: nil) },
             edges: [idleLoop] + reactionEdges,
-            inputs: declared.isEmpty ? nil : declared,
-            physics: nil
+            inputs: declared.isEmpty ? nil : declared
+        )
+    }
+
+    /// The smallest mascot: one idle loop, no media.
+    static func idleOnly(name: String) -> MaskoAnimationConfig {
+        MaskoAnimationConfig(
+            version: "1.0",
+            name: name,
+            initialNode: "idle",
+            autoPlay: true,
+            nodes: [
+                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
+            ],
+            edges: [
+                MaskoAnimationEdge(
+                    id: "idle-loop",
+                    source: "idle",
+                    target: "idle",
+                    isLoop: true,
+                    duration: 1.0,
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
+                ),
+            ]
+        )
+    }
+
+    /// A mascot with no clips at all.
+    static func emptyConfig(name: String, presentation: MascotPresentationConfig? = nil) -> MaskoAnimationConfig {
+        MaskoAnimationConfig(
+            version: "1",
+            name: name,
+            initialNode: "idle",
+            autoPlay: true,
+            nodes: [MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil)],
+            edges: [],
+            presentation: presentation
+        )
+    }
+
+    /// A saved mascot with no clips; a listing id makes it a marketplace one.
+    static func savedMascot(name: String, slug: String?, listingId: String? = nil) -> SavedMascot {
+        SavedMascot(
+            id: UUID(),
+            name: name,
+            config: emptyConfig(name: name),
+            addedAt: Date(),
+            templateSlug: slug,
+            listingId: listingId,
+            mascotVersion: listingId == nil ? nil : 7,
+            marketplaceReleaseContentHash: listingId == nil ? nil : "hash",
+            previewVideoUrl: listingId == nil ? nil : "https://example.com/preview.mp4"
         )
     }
 

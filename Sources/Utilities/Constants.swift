@@ -127,7 +127,6 @@ enum Constants {
     static let orangePrimary = rgb(0xf95d02)      // Daidai — the only accent
     static let orangeHover = rgb(0xec3023)        // Shu — hover deepens, never lightens
     static let orangeShadow = rgb(0xb74308)       // chunky button press shadow
-    static let maskoPink = rgb(0xc94b8c)          // the mascot's own voice: breaks, second phases, asides
     static let destructiveRed = rgb(0xc2362a)     // Beni
 
     // MARK: - Status Colors
@@ -194,7 +193,6 @@ enum CansonCeremony {
     static let border = Color.white.opacity(0.10)
     static let textPrimary = Color.white
     static let textMuted = Color.white.opacity(0.72)
-    static let textFinePrint = Color.white.opacity(0.45)
     static let accent = Constants.orangePrimary       // Daidai reads identically on Canson
 }
 
@@ -207,7 +205,6 @@ enum CansonCeremony {
 // layout.
 
 enum MaskoType {
-    static let section = Constants.heading(size: 18, weight: .semibold)
     static let label = Constants.heading(size: 14, weight: .semibold)
     static let body = Constants.body(size: 13)
     static let caption = Constants.body(size: 12)

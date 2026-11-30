@@ -118,8 +118,9 @@ final class E2EReplayTests: XCTestCase {
 
         let sessionId = "691f6a02-c471-479d-9671-200bddbf7e38"
         XCTAssertNotNil(harness.sessions.sessions.first { $0.id == sessionId })
+        struct SessionProbe: Decodable { var sessionId: String? }
         XCTAssertFalse(harness.notifications.notifications.contains { msg in
-            msg.decode(ClaudeInfoPayload.self)?.sessionId == sessionId
+            msg.decode(SessionProbe.self)?.sessionId == sessionId
         })
     }
 

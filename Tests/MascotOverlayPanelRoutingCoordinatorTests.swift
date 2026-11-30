@@ -89,14 +89,11 @@ private final class PanelRoutingSpies {
 private final class PanelRoutingSpy: MascotOverlayPanelPresenting {
     var appearance: NSAppearance?
     var level: NSWindow.Level = .normal
-    var alphaValue: CGFloat = 1
     var events: [String] = []
 
     func orderFrontRegardless() {
         events.append("front")
     }
-
-    func orderOut(_ sender: Any?) {}
 
     func close() {}
 }

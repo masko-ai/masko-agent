@@ -65,7 +65,7 @@ struct MascotPreparedDelivery {
 /// retry while files are missing.
 @MainActor
 @Observable
-final class MascotPlayerRuntime: MascotDebugHUDSource {
+final class MascotPlayerRuntime {
     enum StartOutcome: Equatable {
         case shown
         case refused(code: String, detail: String?)
@@ -78,15 +78,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
         "unsupported_graph", "invalid_graph", "unknown_operator", "unknown_condition_key",
         "engine_failed", "engine_unavailable"
     ]
-
-    // MARK: - Debug panel
-
-    private(set) var debugTitle = "starting (player)"
-    private(set) var debugLastInput: String?
-    private(set) var debugLastInputTime: Date?
-    private(set) var debugLastResult: String?
-    private(set) var debugLines: [String] = []
-    var debugMaskInsets: (top: CGFloat, bottom: CGFloat, left: CGFloat, right: CGFloat) = (0, 0, 0, 0)
 
     // MARK: - Wiring
 
@@ -103,7 +94,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
     /// A link refresh found another release of this mascot.
     @ObservationIgnored var onNewRelease: (() -> Void)?
     @ObservationIgnored var onMaskInsetsChanged: (MascotPanelHitTestRegion?) -> Void = { _ in }
-    @ObservationIgnored var currentMascotSize: () -> CGFloat = { 180 }
     @ObservationIgnored var mediaRetryDelays: [UInt64] = [2, 4, 8, 16, 30].map { $0 * 1_000_000_000 }
 
     // MARK: - What is on screen
@@ -241,11 +231,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
         )
     }
 
-    func setAgentEventTrigger(_ name: String) {
-        guard !isTornDown else { return }
-        line.fireFact(MascotRawInput.Namespace.agentPrefix + name)
-    }
-
     func handleClick() {
         guard !isTornDown else { return }
         line.click()
@@ -310,8 +295,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
         currentPose = pose
         let name = nodeName(pose)
         let hasLoop = prepared.config.edges.contains { $0.isLoop && $0.source == pose && $0.videos.hevc != nil }
-        debugTitle = "\(name) (player)"
-        debugLines = outgoingMoves(from: pose)
         MascotPlaybackEvents.publishNodeEntered(nodeId: pose, nodeName: name, isLooping: hasLoop, bus: bus)
         print("[masko-agent] player: arrived at \(name)")
         log("pose_entered", details: ["node_id": .string(pose), "node": .string(name)])
@@ -399,7 +382,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
 
     private func reactionDone(_ name: String, used: Bool) {
         let requests = line.reactionDone(name)
-        debugLastResult = "\(name) \(used ? "played" : "dropped")"
         log("reaction_done", details: [
             "input": .string(name),
             "used": .bool(used),
@@ -422,7 +404,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
             onStartOutcome = nil
             return
         }
-        debugLastResult = "\(code) \(detail ?? "")"
         print("[masko-agent] player error \(code) \(detail ?? "")")
         log("player_error", outcome: .failure, details: [
             "code": .string(code),
@@ -608,25 +589,22 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
         physics?.invalidateMaskInsets()
         onMaskInsetsChanged(MascotPanelHitTestRegion(insets: .zero, isValid: false))
         let file = cache.localFile(for: remote)
-        let size = currentMascotSize()
         let edgeId = edge.id
         Task { @MainActor [weak self] in
             if let cached = await MaskInsetsProvider.shared.cachedInsets(for: file) {
-                self?.applyMask(cached, edgeId: edgeId, frameSize: size)
+                self?.applyMask(cached, edgeId: edgeId)
                 return
             }
             let insets = await Task.detached(priority: .utility) {
                 await MaskInsetsProvider.shared.requestInsets(for: file)
             }.value
-            self?.applyMask(insets, edgeId: edgeId, frameSize: size)
+            self?.applyMask(insets, edgeId: edgeId)
         }
     }
 
-    private func applyMask(_ normalized: NormalizedMaskInsets, edgeId: String, frameSize: CGFloat) {
+    private func applyMask(_ normalized: NormalizedMaskInsets, edgeId: String) {
         guard !isTornDown, onScreenClip == edgeId else { return }
         physics?.updateMaskInsets(normalized)
-        let pixels = normalized.scaled(by: frameSize)
-        debugMaskInsets = (pixels.top, pixels.bottom, pixels.left, pixels.right)
         onMaskInsetsChanged(MascotPanelHitTestRegion(insets: normalized, isValid: true))
     }
 
@@ -650,8 +628,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
         case let .setNumber(name, value): text = "set \(name) = \(value)"
         case let .fire(name, instant): text = "fire \(name)\(instant ? " (instant)" : "")"
         }
-        debugLastInput = text
-        debugLastInputTime = Date()
         MaskoDeveloperTimeline.shared.emit(
             .canvasInputChanged,
             source: "mascot-player",
@@ -705,18 +681,6 @@ final class MascotPlayerRuntime: MascotDebugHUDSource {
     private func nodeName(_ id: String) -> String {
         nodeNames[id] ?? id
     }
-
-    /// The moves out of a pose, for the debug panel. The player decides
-    /// which one plays; the panel only lists them.
-    private func outgoingMoves(from pose: String) -> [String] {
-        prepared.config.edges.compactMap { edge in
-            guard edge.source == pose, !edge.isLoop else { return nil }
-            let conditions = (edge.conditionGroups?.first(where: { !$0.isEmpty }) ?? edge.conditions ?? [])
-                .map { "\($0.input) \($0.op) \($0.value.boolValue)" }
-                .joined(separator: " & ")
-            return "\(conditions.isEmpty ? "no condition" : conditions) → \(nodeName(edge.target))"
-        }
-    }
 }
 
 /// Starts the player's runtime with its physics, motion and hit-test wiring.
@@ -735,7 +699,6 @@ enum MascotPlayerRuntimeFactory {
         activationId: UUID,
         mascotRect: NSRect,
         panelSize: CGFloat,
-        currentMascotSize: @escaping @MainActor () -> CGFloat,
         onPositionChanged: @escaping @MainActor (CGPoint) -> Void,
         mascotInputBus: (any MascotInputBus)?,
         onMaskInsetsChanged: @escaping MaskInsetsEffect,
@@ -756,7 +719,6 @@ enum MascotPlayerRuntimeFactory {
         engine.configure(physics: prepared.config.physics, panelSize: panelSize)
         runtime.physics = engine
         runtime.onMaskInsetsChanged = onMaskInsetsChanged
-        runtime.currentMascotSize = currentMascotSize
         resolvePlacementAnchor(
             config: prepared.config,
             onPlacementAnchorResolved: onPlacementAnchorResolved

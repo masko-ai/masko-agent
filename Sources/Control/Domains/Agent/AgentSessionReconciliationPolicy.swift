@@ -3,8 +3,8 @@ import Foundation
 struct AgentSessionReconciliationPolicy {
     let source: AgentSource
     let staleAfter: TimeInterval
-    let runningSilenceTimeout: TimeInterval?
-    let transcriptRecentGrace: TimeInterval?
+    var runningSilenceTimeout: TimeInterval? = nil
+    var transcriptRecentGrace: TimeInterval? = nil
     /// A running session whose transcript has not changed for this long, and
     /// that sent nothing meanwhile, missed its Stop (Masko was closed when the
     /// turn ended): it is idle. Nil for agents without a transcript.
@@ -24,7 +24,6 @@ struct AgentSessionReconciliationPolicy {
     static let claudeCode = AgentSessionReconciliationPolicy(
         source: .claudeCode,
         staleAfter: 3600,
-        runningSilenceTimeout: nil,
         transcriptRecentGrace: 300,
         runningTranscriptQuietAfter: 600,
         // `-x claude` alone misses real installs: the CLI is frequently a
@@ -43,7 +42,6 @@ struct AgentSessionReconciliationPolicy {
     static let codex = AgentSessionReconciliationPolicy(
         source: .codex,
         staleAfter: 3600,
-        runningSilenceTimeout: nil,
         transcriptRecentGrace: 300,
         runningTranscriptQuietAfter: 600,
         processMatchers: [
@@ -58,8 +56,6 @@ struct AgentSessionReconciliationPolicy {
     static let kimiCode = AgentSessionReconciliationPolicy(
         source: .kimiCode,
         staleAfter: 3600,
-        runningSilenceTimeout: nil,
-        transcriptRecentGrace: nil,
         processMatchers: [
             ["-x", "kimi"],
             ["-f", "kimi-code"],
@@ -70,8 +66,6 @@ struct AgentSessionReconciliationPolicy {
     static let grokBuild = AgentSessionReconciliationPolicy(
         source: .grokBuild,
         staleAfter: 3600,
-        runningSilenceTimeout: nil,
-        transcriptRecentGrace: nil,
         processMatchers: [
             ["-x", "grok"],
             ["-f", ".grok/bin/grok"],
@@ -82,8 +76,6 @@ struct AgentSessionReconciliationPolicy {
     static let openCode = AgentSessionReconciliationPolicy(
         source: .openCode,
         staleAfter: 3600,
-        runningSilenceTimeout: nil,
-        transcriptRecentGrace: nil,
         processMatchers: [
             ["-x", "opencode"],
             ["-f", "bin/opencode"],
@@ -95,7 +87,6 @@ struct AgentSessionReconciliationPolicy {
         source: .cursor,
         staleAfter: 3600,
         runningSilenceTimeout: 30,
-        transcriptRecentGrace: nil,
         processMatchers: [
             ["-x", "Cursor"],
             ["-f", "Cursor.app"],
@@ -105,8 +96,6 @@ struct AgentSessionReconciliationPolicy {
     static let hermes = AgentSessionReconciliationPolicy(
         source: .hermes,
         staleAfter: 3600,
-        runningSilenceTimeout: nil,
-        transcriptRecentGrace: nil,
         processMatchers: [
             ["-x", "hermes"],
             ["-f", "hermes-agent"],

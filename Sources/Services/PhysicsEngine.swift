@@ -72,7 +72,7 @@ final class PhysicsEngine {
 
     private var gravity: CGFloat = 0
     private var bounce: CGFloat = 0
-    private(set) var maskInsets: MaskInsets = .zero
+    private var maskInsets: MaskInsets = .zero
     private(set) var maskInsetsValid = false
     private var panelSize: CGFloat = 150
 

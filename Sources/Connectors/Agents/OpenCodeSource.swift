@@ -238,10 +238,6 @@ final class OpenCodeSource: AgentEventConnector, InteractionConnector {
         recentEventKeys.removeAll()
     }
 
-    func isAvailable() -> Bool {
-        OpenCodePluginInstaller.isOpenCodeAvailable()
-    }
-
     func handle(_ request: OpenCodeEventRequest) {
         if let sessionId = request.sessionId,
            let cwd = request.cwd?.trimmingCharacters(in: .whitespacesAndNewlines),

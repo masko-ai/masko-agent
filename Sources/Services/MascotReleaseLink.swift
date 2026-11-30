@@ -22,13 +22,6 @@ enum MascotReleaseLink: Equatable, Sendable {
     /// `formats` (the app adds its own).
     case appLink(canvasId: String, link: URL)
 
-    var canvasId: String {
-        switch self {
-        case let .publicCanvas(canvasId), let .appLink(canvasId, _):
-            return canvasId
-        }
-    }
-
     enum ParseError: Error, Equatable, LocalizedError {
         case empty
         case notALink
@@ -94,23 +87,6 @@ enum MascotReleaseLink: Equatable, Sendable {
         cleaned.queryItems = kept.isEmpty ? nil : kept
         guard let link = cleaned.url else { return .failure(.notALink) }
         return .success(.appLink(canvasId: rest[1], link: link))
-    }
-
-    /// The link the app fetches: the player's AV1 delivery, or the HEVC one
-    /// the saved config is made from. Pure.
-    static func deliveryURL(appLink: URL, av1: Bool) -> URL? {
-        guard var components = URLComponents(url: appLink, resolvingAgainstBaseURL: false) else {
-            return nil
-        }
-        var items = (components.queryItems ?? []).filter { $0.name != "target" && $0.name != "formats" && $0.name != "include" }
-        // `apple` is the target the route knows; `macos` is answered with 400.
-        items.append(URLQueryItem(name: "target", value: "apple"))
-        if av1 {
-            items.append(URLQueryItem(name: "formats", value: "av1"))
-        }
-        items.append(URLQueryItem(name: "include", value: motionInclude))
-        components.queryItems = items
-        return components.url
     }
 
     /// Each clip's motion: its timeline (walks carry `travel`) and a link to

@@ -10,46 +10,6 @@ enum ControlSurfaceTestFactory {
         ).notificationChannel
     }
 
-    static func ingestNotification(
-        title: String = "Notification",
-        body: String? = nil,
-        category: NotificationCategory = .pluginNotification,
-        payloadType: String = PayloadType.toast,
-        payload: Data? = nil,
-        into store: NotificationStore
-    ) -> UUID? {
-        let control = NotificationControlComposition(
-            notificationStore: store,
-            sessionStore: SessionStore()
-        )
-        let message = NotificationMessage(
-            id: UUID(),
-            kind: .toast,
-            category: category,
-            priority: .normal,
-            source: .unknown,
-            sourceId: "test",
-            title: title,
-            body: body,
-            createdAt: Date(),
-            isRead: false,
-            readAt: nil,
-            resolution: .allowed,
-            resolvedAt: Date(),
-            snoozedUntil: nil,
-            archivedAt: nil,
-            isActive: false,
-            payloadType: payloadType,
-            payload: payload
-        )
-        return control.notificationChannel.ingest(
-            PassiveNotificationRequest(
-                message: message,
-                shouldSweepOrphanedPending: false
-            )
-        )
-    }
-
     static func interactionSurface(for store: NotificationStore) -> ControlInteractionSurface {
         NotificationControlComposition(
             notificationStore: store,
@@ -69,7 +29,6 @@ enum ControlSurfaceTestFactory {
             sessionStore: sessions
         )
         return EventBus(
-            notificationCounts: { notifications.counts },
             runtimeControlPorts: control.runtimeControlPorts,
             interactionCoordinator: control.interactionCoordinator
         )
@@ -91,4 +50,25 @@ final class NoopMascotInputBus: MascotInputBus {
     }
 
     func unsubscribe(_ subscription: MascotInputSubscription) {}
+}
+
+/// A session list tests fill by hand.
+@MainActor
+final class FakeSessionReader: ControlSessionReading {
+    var sessions: [AgentSession] = []
+
+    var activeSessions: [AgentSession] {
+        sessions.filter { $0.status == .active }
+    }
+}
+
+/// A downloader for tests that must never reach the network.
+struct OfflineVideoDownloader: VideoDownloading {
+    func download(
+        from url: URL,
+        to stagingURL: URL,
+        progress: @escaping @Sendable (Int64, Int64?) -> Void
+    ) async throws -> VideoDownloadResponse {
+        throw URLError(.notConnectedToInternet)
+    }
 }

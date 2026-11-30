@@ -1,6 +1,6 @@
 # The desk mascot on MaskoPlayer
 
-Masko for Mac plays the desk mascot with `MaskoPlayer`, the Swift package of
+Masko Agent plays the desk mascot with `MaskoPlayer`, the Swift package of
 the shared Masko player (`https://github.com/masko-ai/masko-player`). The
 player decides which clip plays and shows it; the Mac keeps everything around
 it: which agent or app wins (the arbiter), the window, physics, bubbles,

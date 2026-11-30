@@ -27,20 +27,6 @@ final class MascotFacingPolicyTests: XCTestCase {
         )
     }
 
-    func testDisabledFaceScreenCenterNeverMirrors() {
-        let policy = MascotFacingPolicy(isFaceScreenCenterEnabled: false)
-
-        XCTAssertFalse(
-            policy.mirroredState(
-                naturalFacing: .right,
-                mascotFrame: NSRect(x: 700, y: 100, width: 100, height: 100),
-                visibleScreenFrames: [NSRect(x: 0, y: 0, width: 1_000, height: 800)],
-                fallbackScreenFrame: nil,
-                previousMirrored: true
-            )
-        )
-    }
-
     func testMidpointDeadZonePreservesPreviousMirrorState() {
         let policy = MascotFacingPolicy()
         let screen = NSRect(x: 0, y: 0, width: 1_000, height: 800)

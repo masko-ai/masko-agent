@@ -6,7 +6,6 @@ struct MascotRawInputTests {
     @Test("raw namespaces document pre-arbiter producers")
     func namespaces() {
         #expect(MascotRawInput.Namespace.activity == "activity")
-        #expect(MascotRawInput.Namespace.agent == "agent")
         #expect(MascotRawInput.Namespace.app == "app")
         #expect(MascotRawInput.Namespace.clipboard == "clipboard")
         #expect(MascotRawInput.Namespace.claudeCode == "claudeCode")
@@ -14,20 +13,13 @@ struct MascotRawInputTests {
         #expect(MascotRawInput.Namespace.env == "env")
         #expect(MascotRawInput.Namespace.hardware == "hardware")
         #expect(MascotRawInput.Namespace.interactive == "interactive")
-        #expect(MascotRawInput.Namespace.motion == "motion")
         #expect(MascotRawInput.Namespace.network == "network")
         #expect(MascotRawInput.Namespace.node == "node")
-        #expect(MascotRawInput.Namespace.notification == "notification")
         #expect(MascotRawInput.Namespace.physics == "physics")
         #expect(MascotRawInput.Namespace.session == "session")
         #expect(MascotRawInput.Namespace.system == "system")
         #expect(MascotRawInput.Namespace.time == "time")
         #expect(MascotRawInput.Namespace.other == "other")
-    }
-
-    @Test("source fanout preserves app-specific namespaces")
-    func sourceFanoutNames() {
-        #expect(MascotRawInput.sourceHasUnread("claudeCode") == "claudeCode::hasUnread")
         #expect(MascotRawInput.Namespace.claudeCodePrefix == "claudeCode::")
     }
 
@@ -41,17 +33,5 @@ struct MascotRawInputTests {
         #expect(MascotRawInput.Interactive.flung == "interactive::flung")
         #expect(MascotRawInput.Interactive.heldShaking == "interactive::heldShaking")
         #expect(MascotRawInput.Interactive.heldShakeIntensity == "interactive::heldShakeIntensity")
-    }
-
-    @Test("motion raw input names are centralized")
-    func motionNames() {
-        #expect(MascotRawInput.Motion.slapped == "motion::slapped")
-        #expect(MascotRawInput.Motion.slapMagnitude == "motion::slapMagnitude")
-        #expect(MascotRawInput.Motion.shaken == "motion::shaken")
-        #expect(MascotRawInput.Motion.shakeIntensity == "motion::shakeIntensity")
-        #expect(MascotRawInput.Motion.tiltX == "motion::tiltX")
-        #expect(MascotRawInput.Motion.tiltY == "motion::tiltY")
-        #expect(MascotRawInput.Motion.tilting == "motion::tilting")
-        #expect(MascotRawInput.Motion.tiltIntensity == "motion::tiltIntensity")
     }
 }

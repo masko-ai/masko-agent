@@ -54,16 +54,9 @@ final class MascotLoadUpgradeTests: XCTestCase {
                         MaskoAnimationCondition(input: "claudeCode::hasPending", value: .bool(false)),
                         MaskoAnimationCondition(input: "nodeTime", op: ">=", value: .number(500)),
                     ],
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
-            ],
-            inputs: nil,
-            physics: nil
+            ]
         )
     }
 

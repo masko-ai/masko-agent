@@ -4,12 +4,10 @@ import Foundation
 @MainActor
 final class MascotOverlayMovementCoordinator: MascotOverlayPlacementSurface {
     typealias PanelProvider = () -> OverlayPanel?
-    typealias RuntimeProvider = () -> MascotPlayerRuntime?
     typealias CurrentSizeProvider = () -> Int
     typealias Effect = () -> Void
 
     private let panel: PanelProvider
-    private let runtime: RuntimeProvider
     private let currentSizePixels: CurrentSizeProvider
     private let savePosition: Effect
     private let scheduleHUDReposition: Effect
@@ -19,14 +17,12 @@ final class MascotOverlayMovementCoordinator: MascotOverlayPlacementSurface {
 
     init(
         panel: @escaping PanelProvider,
-        runtime: @escaping RuntimeProvider,
         currentSizePixels: @escaping CurrentSizeProvider,
         savePosition: @escaping Effect,
         scheduleHUDReposition: @escaping Effect,
         notifyPlacementChanged: @escaping Effect = {}
     ) {
         self.panel = panel
-        self.runtime = runtime
         self.currentSizePixels = currentSizePixels
         self.savePosition = savePosition
         self.scheduleHUDReposition = scheduleHUDReposition
@@ -101,11 +97,6 @@ final class MascotOverlayMovementCoordinator: MascotOverlayPlacementSurface {
     func syncAfterResize(side: CGFloat, origin: CGPoint) {
         physicsEngine?.updatePanelSize(side)
         physicsEngine?.setPosition(origin)
-    }
-
-    func syncDebugInsetsAfterResize() {
-        guard let insets = physicsEngine?.maskInsets else { return }
-        runtime()?.debugMaskInsets = (insets.top, insets.bottom, insets.left, insets.right)
     }
 
     func beginDrag() {

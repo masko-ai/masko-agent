@@ -42,7 +42,6 @@ struct MaskoTimelineEventName: RawRepresentable, Hashable, Sendable {
     static let appCallbackStarted = Self(canonical: "app.callback.started")
     static let appCallbackCompleted = Self(canonical: "app.callback.completed")
     static let appCallbackFailed = Self(canonical: "app.callback.failed")
-    static let appRequestRejected = Self(canonical: "app.request.rejected")
     static let surfaceProjectionSelectionChanged = Self(canonical: "surface.projection.selection.changed")
     static let arbitrationVerdictChanged = Self(canonical: "arbitration.verdict.changed")
     static let commandReceived = Self(canonical: "command.received")
@@ -55,14 +54,12 @@ struct MaskoTimelineEventName: RawRepresentable, Hashable, Sendable {
     static let mascotArbitrationVerdictChanged = Self(canonical: "mascot.arbitration.verdict.changed")
     static let canvasInputChanged = Self(canonical: "canvas.input.changed")
     static let mascotAnimationEvent = Self(canonical: "mascot.animation.event")
-    static let mascotRoutingEvent = Self(canonical: "mascot.routing.event")
     static let mascotPhysicsEvent = Self(canonical: "mascot.physics.event")
     static let mascotInteractionEvent = Self(canonical: "mascot.interaction.event")
     static let mascotPlacementAnchorChanged = Self(canonical: "mascot.placement_anchor.changed")
     static let mascotOverlayLifecycleEvent = Self(canonical: "mascot.overlay.lifecycle.event")
     static let mediaLoaderVisibilityChanged = Self(canonical: "media.loader.visibility.changed")
     static let mediaPreparationEvent = Self(canonical: "media.preparation.event")
-    static let mediaPlaybackEvent = Self(canonical: "media.playback.event")
     static let videoCacheEvent = Self(canonical: "video.cache.event")
 }
 
@@ -261,8 +258,6 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
         self.originUptime = configuration.uptime()
     }
 
-    var isEnabled: Bool { configuration.enabled }
-
     func records(_ level: MaskoTimelineLevel) -> Bool {
         configuration.enabled
             && (level != .diagnostic || configuration.recordsDiagnosticEvents)
@@ -281,7 +276,6 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
         surfaceInstanceId: String? = nil,
         surfacePresentationId: String? = nil,
         mascotId: String? = nil,
-        agentSessionId: String? = nil,
         requestId: String? = nil,
         playbackId: String? = nil,
         from: String? = nil,
@@ -332,7 +326,6 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
             Self.assign(surfaceInstanceId, to: "surface_instance_id", in: &row)
             Self.assign(surfacePresentationId, to: "surface_presentation_id", in: &row)
             Self.assign(mascotId, to: "mascot_id", in: &row)
-            Self.assign(agentSessionId, to: "agent_session_id", in: &row)
             Self.assign(requestId, to: "request_id", in: &row)
             Self.assign(playbackId, to: "playback_id", in: &row)
             Self.assign(from, to: "from", in: &row)

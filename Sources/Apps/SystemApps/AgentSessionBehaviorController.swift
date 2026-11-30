@@ -18,19 +18,11 @@ final class AgentSessionBehaviorController {
     private static let activityKey = "activity"
     private static let detailKey = "activity.detail"
 
-    /// Whether this app also holds `action::reading` / `action::thinking`
-    /// while its agent runs.
-    private let reportsActivityDetail: Bool
-
     private var mascot: MascotContext?
     private var sessions: AgentSessionsContext?
     private var subscription: AgentSessionActivitySubscription?
     private var knownSessionIds: Set<String> = []
     private var lastActivity: [AgentSessionActivity]?
-
-    init(reportsActivityDetail: Bool = false) {
-        self.reportsActivityDetail = reportsActivityDetail
-    }
 
     func start(context: AppRuntimeContext) {
         stop()
@@ -110,8 +102,7 @@ final class AgentSessionBehaviorController {
                     }
                 }
 
-                guard reportsActivityDetail,
-                      before?.phase != after?.phase || before?.detail != after?.detail else { continue }
+                guard before?.phase != after?.phase || before?.detail != after?.detail else { continue }
                 transaction.clearBehavior(key: Self.detailKey, scope: scope)
                 if after?.phase == .running,
                    let action = after?.detail.resolvedActionName(supports: mascot.supportsInput) {

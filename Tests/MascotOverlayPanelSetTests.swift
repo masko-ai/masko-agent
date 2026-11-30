@@ -81,7 +81,6 @@ private final class PanelSetPanelSpy: MascotOverlayPanelPresenting {
     let closeOrderRecorder: CloseOrderRecorder
     var appearance: NSAppearance?
     var level: NSWindow.Level = .normal
-    var alphaValue: CGFloat = 1
     var events: [String] = []
 
     init(name: String, closeOrderRecorder: CloseOrderRecorder) {
@@ -91,10 +90,6 @@ private final class PanelSetPanelSpy: MascotOverlayPanelPresenting {
 
     func orderFrontRegardless() {
         events.append("front")
-    }
-
-    func orderOut(_ sender: Any?) {
-        events.append("out")
     }
 
     func close() {

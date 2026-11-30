@@ -41,16 +41,12 @@ struct MascotRuntimeSnapshot: Codable, Equatable {
 /// Channels:
 /// - ``place(_:animated:)`` — semantic placement request
 /// - ``behavior(_:priority:mode:loopExitMode:lifetime:payload:ttl:dedupeKey:)`` — portable behavior target
-/// - ``behavior(_:priority:mode:ttl:key:scope:)`` — keyed requested behavior input
+/// - ``behavior(_:priority:mode:routingPolicy:lifetime:payload:ttl:key:scope:)`` - keyed requested behavior input
 /// - ``action(_:priority:routing:mode:lifetime:ttl:dedupeKey:)`` — mascot-specific named input; same request and arbitration as behavior, only the canvas addressing differs
 /// - ``transaction(_:)`` - atomically apply related mascot input clears and requests
 /// - ``supportsInput(_:)`` — read-only query against the active mascot graph
 @MainActor
 struct MascotContext {
-    /// The successfully committed persistent mascot, or nil before the first
-    /// persistent runtime commit.
-    let current: () -> MascotRuntimeSnapshot?
-
     /// Request a high-level placement preference without choosing exact
     /// coordinates. The placement channel resolves the preference before
     /// the overlay runtime moves the panel.
@@ -81,27 +77,14 @@ struct MascotContext {
         _ dedupeKey: String?
     ) -> String?
 
-    let speech: (
-        _ text: String,
-        _ priority: Double,
-        _ mode: MascotInputMode,
-        _ ttl: TimeInterval?,
-        _ typing: Bool,
-        _ linkedBehavior: MascotBehaviorFamily?,
-        _ dedupeKey: String?
-    ) -> String
-
     /// Clear a previously submitted requested input.
     let clear: (_ inputId: String) -> Void
-    let clearSpeech: (_ speechId: String) -> Void
 
     private let transactMascotInputs: (_ build: (inout MascotInputTransaction) -> Void) -> Void
     private let clearBehaviorByKey: (_ key: String, _ scope: MascotBehaviorScope) -> Void
-    private let clearSpeechByKey: (_ key: String, _ scope: MascotBehaviorScope) -> Void
     let supportsInput: (_ name: String) -> Bool
 
     init(
-        current: @escaping () -> MascotRuntimeSnapshot? = { nil },
         place: @escaping (_ preference: MascotPlacementPreference, _ animated: Bool) -> String? = { _, _ in UUID().uuidString },
         behavior: @escaping (
             _ family: MascotBehaviorFamily,
@@ -122,32 +105,17 @@ struct MascotContext {
             _ ttl: TimeInterval?,
             _ dedupeKey: String?
         ) -> String? = { _, _, _, _, _, _, _ in UUID().uuidString },
-        speech: @escaping (
-            _ text: String,
-            _ priority: Double,
-            _ mode: MascotInputMode,
-            _ ttl: TimeInterval?,
-            _ typing: Bool,
-            _ linkedBehavior: MascotBehaviorFamily?,
-            _ dedupeKey: String?
-        ) -> String = { _, _, _, _, _, _, _ in UUID().uuidString },
         clear: @escaping (_ inputId: String) -> Void = { _ in },
-        clearSpeech: @escaping (_ speechId: String) -> Void = { _ in },
         transaction: @escaping (_ build: (inout MascotInputTransaction) -> Void) -> Void = { _ in },
         clearBehaviorByKey: @escaping (_ key: String, _ scope: MascotBehaviorScope) -> Void = { _, _ in },
-        clearSpeechByKey: @escaping (_ key: String, _ scope: MascotBehaviorScope) -> Void = { _, _ in },
         supportsInput: @escaping (_ name: String) -> Bool = { _ in false }
     ) {
-        self.current = current
         self.place = place
         self.behaviorWithPayloadAndRoutingPolicy = behavior
         self.actionRequest = action
-        self.speech = speech
         self.clear = clear
-        self.clearSpeech = clearSpeech
         self.transactMascotInputs = transaction
         self.clearBehaviorByKey = clearBehaviorByKey
-        self.clearSpeechByKey = clearSpeechByKey
         self.supportsInput = supportsInput
     }
 
@@ -225,63 +193,11 @@ struct MascotContext {
         actionRequest(name, priority, routing, lifetime, mode, ttl, dedupeKey)
     }
 
-    /// Request or replace a named action owned by this app.
-    @discardableResult
-    func action(
-        _ name: String,
-        priority: Double,
-        routing: MascotRoutingPolicy = .settledPath,
-        mode: MascotInputMode = .background,
-        lifetime: MascotInputLifetime = .held,
-        ttl: TimeInterval? = nil,
-        key: String,
-        scope: MascotBehaviorScope = .app
-    ) -> String? {
-        actionRequest(
-            name,
-            priority,
-            routing,
-            lifetime,
-            mode,
-            ttl,
-            scope.dedupeKey(for: key)
-        )
-    }
-
     /// Request or replace a named behavior input owned by this app.
     ///
     /// Use this for ongoing app/session state such as "activity". The same
     /// key and scope replace the previous request, so app code does not manage
     /// generated input ids.
-    @discardableResult
-    func behavior(
-        _ family: MascotBehaviorFamily,
-        priority: Double,
-        mode: MascotInputMode,
-        loopExitMode: MascotBehaviorLoopExitMode = .afterLoop,
-        lifetime: MascotInputLifetime = .held,
-        payload: MascotBehaviorPayload? = nil,
-        ttl: TimeInterval? = nil,
-        key: String,
-        scope: MascotBehaviorScope = .app
-    ) -> String? {
-        behavior(
-            family,
-            priority: priority,
-            mode: mode,
-            routingPolicy: MascotRoutingPolicy(loopExitMode: loopExitMode),
-            lifetime: lifetime,
-            payload: payload,
-            ttl: ttl,
-            key: key,
-            scope: scope
-        )
-    }
-
-    /// Request or replace a named behavior input owned by this app.
-    ///
-    /// Use this overload for requests that need graph-entry semantics beyond
-    /// default loop-boundary timing.
     @discardableResult
     func behavior(
         _ family: MascotBehaviorFamily,
@@ -315,24 +231,6 @@ struct MascotContext {
     /// frame. Use keyed behavior/action replacement for single-slot state changes.
     func transaction(_ build: (inout MascotInputTransaction) -> Void) {
         transactMascotInputs(build)
-    }
-
-    @discardableResult
-    func say(
-        _ text: String,
-        priority: Double,
-        mode: MascotInputMode = .interrupt,
-        ttl: TimeInterval? = 6,
-        typing: Bool = true,
-        linkedBehavior: MascotBehaviorFamily? = nil,
-        key: String,
-        scope: MascotBehaviorScope = .app
-    ) -> String {
-        speech(text, priority, mode, ttl, typing, linkedBehavior, scope.dedupeKey(for: key))
-    }
-
-    func clearSpeech(key: String, scope: MascotBehaviorScope = .app) {
-        clearSpeechByKey(key, scope)
     }
 }
 

@@ -9,26 +9,16 @@ enum MascotOverlayConstructionSpec {
     struct SavedPreferences: Equatable {
         let sidePixels: Int
         let savedOrigin: CGPoint
-        let savedOpacity: Double
         let hasSavedOrigin: Bool
-
-        init(sidePixels: Int, savedOrigin: CGPoint, savedOpacity: Double, hasSavedOrigin: Bool) {
-            self.sidePixels = sidePixels
-            self.savedOrigin = savedOrigin
-            self.savedOpacity = savedOpacity
-            self.hasSavedOrigin = hasSavedOrigin
-        }
     }
 
-    /// The mascot panel alone: where it starts and how opaque it is.
+    /// The mascot panel alone: where it starts.
     struct MascotPanelSpec: Equatable {
         let mascotRect: NSRect
-        let mascotOpacity: CGFloat
     }
 
     struct CompanionPanelSpec: Equatable {
         let mascotRect: NSRect
-        let mascotOpacity: CGFloat
         let statsRect: NSRect
         let permissionRect: NSRect
     }
@@ -37,10 +27,7 @@ enum MascotOverlayConstructionSpec {
         saved: SavedPreferences,
         screenFrame: NSRect
     ) -> MascotPanelSpec {
-        MascotPanelSpec(
-            mascotRect: mascotRect(saved: saved, screenFrame: screenFrame),
-            mascotOpacity: opacity(saved.savedOpacity)
-        )
+        MascotPanelSpec(mascotRect: mascotRect(saved: saved, screenFrame: screenFrame))
     }
 
     static func mascotPanel(context: MascotOverlayConstructionContext) -> MascotPanelSpec {
@@ -59,7 +46,6 @@ enum MascotOverlayConstructionSpec {
         )
         return CompanionPanelSpec(
             mascotRect: mascotRect,
-            mascotOpacity: opacity(saved.savedOpacity),
             statsRect: statsRect,
             permissionRect: MascotOverlayPanelLayoutPolicy.initialPermissionRect(
                 mascotRect: mascotRect,
@@ -90,9 +76,5 @@ enum MascotOverlayConstructionSpec {
             sidePixels: saved.sidePixels,
             screenFrame: screenFrame
         )
-    }
-
-    private static func opacity(_ savedOpacity: Double) -> CGFloat {
-        CGFloat(savedOpacity > 0 ? savedOpacity : 1.0)
     }
 }

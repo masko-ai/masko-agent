@@ -44,14 +44,6 @@ private final class RecordingSystemApp: MaskoSystemApp {
 @MainActor
 struct DeclarativeSubscriptionTests {
 
-    private func makeBus() -> (EventBus, TestSandbox) {
-        let sandbox = TestSandbox()
-        let notifications = NotificationStore(storageDirectory: sandbox.directory)
-        let sessions = SessionStore()
-        let bus = ControlSurfaceTestFactory.eventBus(notifications: notifications, sessions: sessions)
-        return (bus, sandbox)
-    }
-
     // MARK: - Manifest .input → onInput is called via dynamic dispatch
 
     @Test("declared .input subscription routes to onInput on the concrete app")
@@ -61,7 +53,7 @@ struct DeclarativeSubscriptionTests {
         let manager = AppRuntimeManager()
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -86,7 +78,7 @@ struct DeclarativeSubscriptionTests {
         let manager = AppRuntimeManager(connectorRegistry: registry)
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -118,7 +110,7 @@ struct DeclarativeSubscriptionTests {
         let manager = AppRuntimeManager(connectorRegistry: registry)
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -209,7 +201,7 @@ struct DeclarativeSubscriptionTests {
         let manager = AppRuntimeManager()
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -250,7 +242,6 @@ private final class NoOpResponseTransport: @preconcurrency ResponseTransport {
     func sendDecision(_ decision: PermissionDecision) {}
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {}
     func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {}
-    func sendChoice(label: String?, text: String?) {}
     func cancel() {}
     func onRemoteClose(_ handler: @escaping () -> Void) {}
 }
@@ -263,7 +254,6 @@ private final class TrackingResponseTransport: ResponseTransport {
     func sendDecision(_ decision: PermissionDecision) {}
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {}
     func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {}
-    func sendChoice(label: String?, text: String?) {}
     func cancel() { cancelCount += 1 }
     func onRemoteClose(_ handler: @escaping () -> Void) {}
 }
@@ -277,7 +267,6 @@ private final class TrackingNativePromptTransport: ResponseTransport, NativeProm
     func sendDecision(_ decision: PermissionDecision) {}
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {}
     func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {}
-    func sendChoice(label: String?, text: String?) {}
     func cancel() { cancelCount += 1 }
     func onRemoteClose(_ handler: @escaping () -> Void) {}
     func releaseToNativePrompt() { releaseCount += 1 }

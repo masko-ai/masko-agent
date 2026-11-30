@@ -90,14 +90,6 @@ struct MascotMCPRegistrar: Sendable {
         case openCodeJSON(path: String)
         /// Hermes' top-level `mcp_servers:` YAML map.
         case hermesYAML(path: String)
-
-        var path: String {
-            switch self {
-            case let .claudeUserJSON(path), let .mcpServersJSON(path), let .mcpServersTOML(path),
-                 let .openCodeJSON(path), let .hermesYAML(path):
-                return path
-            }
-        }
     }
 
     var homeDirectory: String

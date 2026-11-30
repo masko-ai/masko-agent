@@ -3,9 +3,9 @@ import Foundation
 /// Stable raw input names produced before Control behavior arbitration.
 ///
 /// Raw inputs are facts from connectors, OS observers, environment observers,
-/// notification projections, physics, and direct mascot interaction. They are
-/// not canvas-safe inputs. Resolved mascot input vocabulary lives in
-/// ``MascotCanvasInput`` as `behavior::*` and `action::*`.
+/// physics, and direct mascot interaction. They are not canvas-safe inputs.
+/// Resolved mascot input vocabulary lives in ``MascotCanvasInput`` as
+/// `behavior::*` and `action::*`.
 ///
 /// App/control code may observe these facts and decide to submit semantic
 /// behavior requests. A name such as `agent::isWorking` is raw only when it is
@@ -14,7 +14,6 @@ import Foundation
 enum MascotRawInput {
     enum Namespace {
         static let activity = "activity"
-        static let agent = "agent"
         static let app = "app"
         static let clipboard = "clipboard"
         static let claudeCode = "claudeCode"
@@ -23,22 +22,15 @@ enum MascotRawInput {
         static let hardware = "hardware"
         static let interactive = "interactive"
         static let mascot = "mascot"
-        static let motion = "motion"
         static let network = "network"
         static let node = "node"
-        static let notification = "notification"
         static let other = "other"
         static let physics = "physics"
         static let session = "session"
         static let system = "system"
         static let time = "time"
 
-        static let agentPrefix = "\(agent)::"
         static let claudeCodePrefix = "\(claudeCode)::"
-    }
-
-    enum Notification {
-        static let prefix = "\(Namespace.notification)::"
     }
 
     /// Direct user interaction with the mascot overlay before app arbitration.
@@ -58,23 +50,6 @@ enum MascotRawInput {
         static let flung = "\(prefix)flung"
         static let heldShaking = "\(prefix)heldShaking"
         static let heldShakeIntensity = "\(prefix)heldShakeIntensity"
-    }
-
-    /// Laptop/device motion facts before app arbitration.
-    ///
-    /// These can still be delivered to legacy canvases for compatibility, but
-    /// new marketplace graphs should normally consume the app-resolved
-    /// `behavior::*` or `action::*` requests derived from these facts.
-    enum Motion {
-        static let prefix = "\(Namespace.motion)::"
-        static let slapped = "\(prefix)slapped"
-        static let slapMagnitude = "\(prefix)slapMagnitude"
-        static let shaken = "\(prefix)shaken"
-        static let shakeIntensity = "\(prefix)shakeIntensity"
-        static let tiltX = "\(prefix)tiltX"
-        static let tiltY = "\(prefix)tiltY"
-        static let tilting = "\(prefix)tilting"
-        static let tiltIntensity = "\(prefix)tiltIntensity"
     }
 
     /// Mascot runtime facts and playback events published before arbitration.
@@ -126,20 +101,5 @@ enum MascotRawInput {
                 .split(separator: "-")
                 .joined(separator: "-"))
         }
-    }
-
-    static func sourceHasUnread(_ source: String) -> String {
-        "\(source)::hasUnread"
-    }
-
-    /// Per-source unread flags, the only notification facts apps read as raw
-    /// inputs. Pending request state stays inside notification routing and
-    /// never becomes a canvas input.
-    static func unreadInputs(_ counts: NotificationCounts) -> [String: ConditionValue] {
-        var inputs: [String: ConditionValue] = [:]
-        for (source, unread) in counts.unreadBySource {
-            inputs[sourceHasUnread(source)] = .bool(unread > 0)
-        }
-        return inputs
     }
 }

@@ -60,12 +60,7 @@ final class PhysicsEngineClockTests: XCTestCase {
 
         engine.setEdgeMovement(
             EdgeMovement(
-                vx: 120,
-                vy: nil,
-                vxFrom: nil,
-                vyFrom: nil,
-                easing: nil,
-                keyframes: nil
+                vx: 120
             ),
             duration: 1,
             isLoop: true
@@ -106,11 +101,8 @@ final class PhysicsEngineClockTests: XCTestCase {
         engine.setEdgeMovement(
             EdgeMovement(
                 vx: 100,
-                vy: nil,
                 vxFrom: 0,
-                vyFrom: nil,
-                easing: .preset("linear"),
-                keyframes: nil
+                easing: .preset("linear")
             ),
             duration: 1,
             isLoop: false
@@ -132,11 +124,6 @@ final class PhysicsEngineClockTests: XCTestCase {
         clock.fire(dt: 1.0 / 60.0)
         engine.setEdgeMovement(
             EdgeMovement(
-                vx: nil,
-                vy: nil,
-                vxFrom: nil,
-                vyFrom: nil,
-                easing: nil,
                 keyframes: [
                     MovementKeyframe(t: 0, x: 0, y: 0, smooth: false),
                     MovementKeyframe(t: 1, x: 1, y: -0.5, smooth: false)
@@ -166,12 +153,7 @@ final class PhysicsEngineClockTests: XCTestCase {
         engine.onCollision = { collisions.append($0) }
         engine.setEdgeMovement(
             EdgeMovement(
-                vx: 1_000,
-                vy: nil,
-                vxFrom: nil,
-                vyFrom: nil,
-                easing: nil,
-                keyframes: nil
+                vx: 1_000
             ),
             duration: 1,
             isLoop: true
@@ -194,12 +176,7 @@ final class PhysicsEngineClockTests: XCTestCase {
         clock.fire(dt: 1.0 / 60.0)
         engine.setEdgeMovement(
             EdgeMovement(
-                vx: 100,
-                vy: nil,
-                vxFrom: nil,
-                vyFrom: nil,
-                easing: nil,
-                keyframes: nil
+                vx: 100
             ),
             duration: 1,
             isLoop: true
@@ -221,12 +198,7 @@ final class PhysicsEngineClockTests: XCTestCase {
         clock.fire(dt: 1.0 / 60.0)
         engine.setEdgeMovement(
             EdgeMovement(
-                vx: 80,
-                vy: nil,
-                vxFrom: nil,
-                vyFrom: nil,
-                easing: nil,
-                keyframes: nil
+                vx: 80
             ),
             duration: 1,
             isLoop: true
@@ -271,7 +243,7 @@ final class PhysicsEngineClockTests: XCTestCase {
         let clock = ManualPhysicsFrameClock()
         let engine = PhysicsEngine(frameClock: clock)
         engine.configure(
-            physics: PhysicsConfig(gravity: 1_000, bounce: 0, motion: nil),
+            physics: PhysicsConfig(gravity: 1_000, bounce: 0),
             panelSize: 100
         )
         engine.start(at: CGPoint(x: 100, y: 40))

@@ -17,7 +17,6 @@ struct InteractionDisplayState: Equatable {
     let supportsUpdatedInput: Bool
     let supportsUpdatedPermissions: Bool
     let supportsTextInput: Bool
-    let supportsNamedChoice: Bool
     let supportsOpenTerminal: Bool
     /// The button of a card answered outside Masko.
     let replyElsewhereLabel: String
@@ -40,7 +39,6 @@ struct InteractionDisplayState: Equatable {
         self.supportsUpdatedInput = capabilities.contains(.updatedInput)
         self.supportsUpdatedPermissions = capabilities.contains(.updatedPermissions)
         self.supportsTextInput = capabilities.contains(.textInput)
-        self.supportsNamedChoice = capabilities.contains(.namedChoice)
         self.supportsOpenTerminal = capabilities.contains(.openTerminal)
         self.replyElsewhereLabel = replyElsewhereLabel
     }

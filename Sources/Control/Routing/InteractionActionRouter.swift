@@ -13,13 +13,13 @@ final class InteractionActionRouter {
     }
 
     private let resolver: InteractionResolutionChannel
-    private let interactionReader: any ControlInteractionExecutionReading
+    private let interactionReader: NotificationStore
     private let sessionReader: any ControlSessionReading
     private let terminalFocusChannel: TerminalFocusChannel
 
     init(
         resolver: InteractionResolutionChannel,
-        interactionReader: any ControlInteractionExecutionReading,
+        interactionReader: NotificationStore,
         sessionReader: any ControlSessionReading,
         terminalFocusChannel: TerminalFocusChannel
     ) {
@@ -37,35 +37,7 @@ final class InteractionActionRouter {
             } else {
                 decide(interactionId: requestId, .deny)
             }
-        } else if let askId = interactionReader.firstAskId {
-            cancelAsk(interactionId: askId)
         }
-    }
-
-    func canOpenTerminal(for id: UUID) -> Bool {
-        interactionReader
-            .activeInteractionExecution(for: id)?
-            .usesNativePromptHandoff == true
-    }
-
-    @discardableResult
-    func openTerminal(for id: UUID) -> Bool {
-        guard let execution = interactionReader.activeInteractionExecution(for: id),
-              execution.usesNativePromptHandoff else {
-            return false
-        }
-
-        execution.releaseNativePromptIfSupported()
-        let target = execution.terminalFocusTarget
-        terminalFocusChannel.focusTerminal(
-            terminalPid: target.terminalPid,
-            shellPid: target.shellPid,
-            projectDir: target.projectDir,
-            sessionId: target.sessionId,
-            source: target.source
-        )
-        execution.cancelIfTerminalOnlyTransport()
-        return true
     }
 
     /// The agent that asked, for analytics. Read before a focus, which can
@@ -121,23 +93,6 @@ final class InteractionActionRouter {
 
     func allowWithPermissions(interactionId: UUID, _ suggestions: [PermissionSuggestion]) {
         resolver.resolve(id: interactionId, kind: .permissions(suggestions))
-    }
-
-    func submitAskChoice(interactionId: UUID, choice: String?, text: String? = nil) {
-        resolver.resolveAsk(id: interactionId, choice: choice, text: text)
-    }
-
-    func submitAskAnswer(interactionId: UUID, rawAnswer: String) {
-        if let ask = interactionReader.askExecution(for: interactionId),
-           let option = ask.optionLabels.first(where: { $0 == rawAnswer }) {
-            submitAskChoice(interactionId: interactionId, choice: option, text: nil)
-        } else {
-            submitAskChoice(interactionId: interactionId, choice: nil, text: rawAnswer)
-        }
-    }
-
-    func cancelAsk(interactionId: UUID) {
-        resolver.cancelAsk(id: interactionId)
     }
 
     func dismissFromOverlay(interactionId: UUID) {

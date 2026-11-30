@@ -119,24 +119,6 @@ struct AgentEventLifecycleMapperTests {
         #expect(AgentEventLifecycleMapper.sessionEvent(from: event, policy: .cursor)?.kind == .running)
     }
 
-    @Test func lifecycleInputUsesPolicyAppId() {
-        let event = AgentEvent(
-            hookEventName: HookEventType.stop.rawValue,
-            sessionId: "s1",
-            cwd: "/tmp/project",
-            source: "cursor-desktop"
-        )
-
-        let input = AgentEventLifecycleMapper.lifecycleInput(
-            from: event,
-            policy: .cursor,
-            hasActivePermissionRequest: false
-        )
-
-        #expect(input.kind == .completed)
-        #expect(input.source == "cursor")
-    }
-
     @Test func stopSessionKindDiffersByPolicy() {
         let event = AgentEvent(
             hookEventName: HookEventType.stop.rawValue,
@@ -161,13 +143,7 @@ struct AgentEventLifecycleMapperTests {
         )
 
         let sessionEvent = AgentEventLifecycleMapper.sessionEvent(from: event, policy: .cursor)
-        let input = AgentEventLifecycleMapper.lifecycleInput(
-            from: event,
-            policy: .cursor,
-            hasActivePermissionRequest: false
-        )
 
         #expect(sessionEvent?.kind == .idle)
-        #expect(input.kind == .interrupted)
     }
 }

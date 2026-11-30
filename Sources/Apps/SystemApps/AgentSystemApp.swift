@@ -26,8 +26,6 @@ struct AgentAppSpec {
     let isAvailable: @MainActor () -> Bool
     /// Mascot attention priority while an interaction waits for the user.
     let attentionPriority: Double
-    /// Whether the app also holds `action::reading` / `action::thinking`.
-    let reportsActivityDetail: Bool
     /// Hermes can send blank session ids; it trims them and skips permission
     /// work for events without one.
     let trimsSessionId: Bool
@@ -48,16 +46,13 @@ struct AgentAppSpec {
 final class AgentSystemApp: MaskoAgentSystemApp {
     let spec: AgentAppSpec
     let subscriptions: [MaskoAppSubscription]
-    private let sessionBehavior: AgentSessionBehaviorController
+    private let sessionBehavior = AgentSessionBehaviorController()
 
     var id: String { spec.id }
 
     init(spec: AgentAppSpec) {
         self.spec = spec
         self.subscriptions = [.connector(spec.connectorId), .interaction(spec.connectorId)]
-        self.sessionBehavior = AgentSessionBehaviorController(
-            reportsActivityDetail: spec.reportsActivityDetail
-        )
     }
 
     func isAvailable() -> Bool { spec.isAvailable() }
@@ -178,7 +173,6 @@ extension AgentAppSpec {
         connectorId: "claude-code-hooks",
         isAvailable: { true },
         attentionPriority: 95,
-        reportsActivityDetail: true,
         trimsSessionId: false,
         permissions: PermissionRules(
             cacheOn: .preToolUse,
@@ -198,7 +192,6 @@ extension AgentAppSpec {
         connectorId: "codex-hooks",
         isAvailable: { CodexSource.isAvailable() },
         attentionPriority: 95,
-        reportsActivityDetail: true,
         trimsSessionId: false,
         permissions: PermissionRules(
             cacheOn: .preToolUse,
@@ -222,7 +215,6 @@ extension AgentAppSpec {
                 || ToolVersionProbe.detectCursorCLI() != "not-detected"
         },
         attentionPriority: 90,
-        reportsActivityDetail: true,
         trimsSessionId: false,
         permissions: nil,
         recordsTokens: { _ in false },
@@ -237,7 +229,6 @@ extension AgentAppSpec {
         connectorId: "hermes",
         isAvailable: { HermesPluginInstaller.isHermesAvailable() },
         attentionPriority: 95,
-        reportsActivityDetail: true,
         trimsSessionId: true,
         permissions: PermissionRules(
             cacheOn: .preToolUse,
@@ -256,7 +247,6 @@ extension AgentAppSpec {
         connectorId: "kimi-code-hooks",
         isAvailable: { KimiCodeSource().isAvailable() },
         attentionPriority: 95,
-        reportsActivityDetail: true,
         trimsSessionId: false,
         permissions: PermissionRules(
             cacheOn: .preToolUse,
@@ -276,7 +266,6 @@ extension AgentAppSpec {
         connectorId: "opencode-plugin",
         isAvailable: { OpenCodePluginInstaller.isOpenCodeAvailable() },
         attentionPriority: 95,
-        reportsActivityDetail: true,
         trimsSessionId: false,
         permissions: PermissionRules(
             cacheOn: .permissionRequest,
@@ -296,7 +285,6 @@ extension AgentAppSpec {
         connectorId: "grok-build-hooks",
         isAvailable: { GrokBuildSource().isAvailable() },
         attentionPriority: 95,
-        reportsActivityDetail: true,
         trimsSessionId: false,
         permissions: PermissionRules(
             cacheOn: .preToolUse,

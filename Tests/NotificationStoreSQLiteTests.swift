@@ -4,9 +4,7 @@ import GRDB
 
 /// Tests for the new SQLite-backed ``NotificationStore``. Covers:
 /// - Schema init and reload survival across instances
-/// - notification history ingestion
 /// - `add()` dedup (by toolUseId, by signature)
-/// - Plugin `addAsk` lifecycle through the interaction resolution channel
 /// - Toast auto-dismiss and typed payload decode
 /// - Resolved permissions moving to history
 /// - Liveness check removing dead transports
@@ -29,36 +27,6 @@ final class NotificationStoreSQLiteTests: XCTestCase {
         database = nil
         sandbox.cleanup()
         sandbox = nil
-    }
-
-    // MARK: - notification history
-
-    func testIngestPersistsNotification() {
-        let marker = "marker-\(UUID().uuidString)"
-        let id = ControlSurfaceTestFactory.ingestNotification(body: marker, into: store)
-
-        XCTAssertNotNil(id)
-        XCTAssertTrue(store.notifications.contains { $0.body == marker })
-    }
-
-    func testIngestDecodesTypedPayload() throws {
-        let sessionId = "session-\(UUID().uuidString)"
-        let payload = try JSONEncoder().encode(ClaudeInfoPayload(
-            sessionId: sessionId,
-            projectName: nil,
-            assistantName: "Claude Code",
-            detail: "done"
-        ))
-        _ = ControlSurfaceTestFactory.ingestNotification(
-            body: "done",
-            payloadType: PayloadType.claudeInfo,
-            payload: payload,
-            into: store
-        )
-
-        let row = try XCTUnwrap(store.notifications.first { $0.body == "done" })
-        let decoded = try XCTUnwrap(row.decode(ClaudeInfoPayload.self))
-        XCTAssertEqual(decoded.sessionId, sessionId)
     }
 
     // MARK: - add (active)
@@ -157,140 +125,6 @@ final class NotificationStoreSQLiteTests: XCTestCase {
             transport: MockResponseTransport()
         ))
         XCTAssertEqual(store.pending.count, baseline + 1, "Dedup should drop the second identical event")
-    }
-
-    // MARK: - Plugin ask lifecycle
-
-    func testAddAskCreatesAskStateAndNotificationRow() throws {
-        let transport = MockResponseTransport()
-        let title = "title-\(UUID().uuidString)"
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: title,
-            body: "pick one",
-            options: [AskOption(label: "yes", description: nil),
-                      AskOption(label: "no", description: nil)],
-            allowTextInput: false,
-            transport: transport
-        ))
-
-        let ask = try XCTUnwrap(store.askDisplay(for: id))
-        XCTAssertEqual(ask.content.questions.first?.options.count, 2)
-        XCTAssertEqual(ask.content.questions.first?.question, title)
-
-        XCTAssertFalse(store.orderedAskIds.isEmpty)
-
-        // Plugin asks deliberately do not land in `pending` — they
-        // have their own rendering via ask display models.
-        XCTAssertFalse(store.pending.contains { $0.id == id })
-    }
-
-    func testPluginAskPreservesRawPluginSourceId() throws {
-        let pluginId = "com.acme.slack"
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: pluginId,
-            title: "pick",
-            options: [AskOption(label: "yes", description: nil)],
-            transport: MockResponseTransport()
-        ))
-
-        let ask = try XCTUnwrap(store.askDisplay(for: id))
-        XCTAssertEqual(ask.notification.sourceId, pluginId)
-        XCTAssertEqual(ask.notification.source, .unknown)
-        XCTAssertEqual(store.counts.unreadBySource[pluginId], 1)
-        XCTAssertNil(store.counts.unreadBySource["unknown"])
-    }
-
-    func testResolveAskDispatchesChoiceThroughTransport() async throws {
-        let transport = MockResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "pick",
-            options: [AskOption(label: "yes", description: nil)],
-            transport: transport
-        ))
-
-        store.controlResponseResolver.resolveAsk(id: id, choice: "yes", text: nil)
-
-        // MockResponseTransport.sendDecision is nonisolated and
-        // appends via a Task @MainActor hop — yield twice so it runs.
-        await Task.yield()
-        await Task.yield()
-
-        XCTAssertEqual(transport.decisionCalls, [.allow])
-        XCTAssertNil(store.askDisplay(for: id), "Resolved asks should be removed from the live display")
-    }
-
-    func testResolveAskWithDenyLabelDispatchesDeny() async throws {
-        let transport = MockResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "pick",
-            options: [AskOption(label: "deny", description: nil)],
-            transport: transport
-        ))
-
-        store.controlResponseResolver.resolveAsk(id: id, choice: "deny", text: nil)
-        await Task.yield()
-        await Task.yield()
-        XCTAssertEqual(transport.decisionCalls, [.deny])
-    }
-
-    func testCancelAskClearsStateWithoutDispatching() throws {
-        let transport = MockResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "pick",
-            options: [],
-            transport: transport
-        ))
-
-        store.controlResponseResolver.cancelAsk(id: id)
-        XCTAssertNil(store.askDisplay(for: id))
-        XCTAssertEqual(transport.decisionCalls, [])
-    }
-
-    func testAskRemoteCloseCancelsAskThroughInteractionChannel() async throws {
-        let transport = MockResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "pick",
-            options: [],
-            transport: transport
-        ))
-
-        await Task.yield()
-        transport.simulateRemoteClose()
-        await Task.yield()
-
-        XCTAssertNil(store.askDisplay(for: id))
-        let row = try XCTUnwrap(store.notifications.first { $0.id == id })
-        XCTAssertEqual(row.resolution, .unknown)
-        XCTAssertFalse(row.isActive)
-    }
-
-    func testStopTimersCancelsAndClearsLiveAsks() async throws {
-        let transport = MockResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "pick",
-            options: [],
-            transport: transport
-        ))
-
-        store.stopTimers()
-
-        await Task.yield()
-        await Task.yield()
-
-        XCTAssertEqual(transport.cancelCount, 1)
-        XCTAssertNil(store.askDisplay(for: id))
-        XCTAssertFalse(store.orderedAskIds.contains(id))
-
-        let row = try XCTUnwrap(store.notifications.first { $0.id == id })
-        XCTAssertEqual(row.resolution, .unknown)
-        XCTAssertFalse(row.isActive)
-        XCTAssertTrue(row.isRead)
     }
 
     func testStopTimersCancelsAndClearsActiveTransports() async throws {
@@ -450,19 +284,10 @@ final class NotificationStoreSQLiteTests: XCTestCase {
 
     // MARK: - Counts
 
-    func testCountsReflectActiveRequests() {
-        let baseline = store.counts.activeRequests
+    func testPendingReflectsActiveRequests() {
+        func activeRequests() -> Int { store.pending.filter { $0.category == .permissionRequest }.count }
+        let baseline = activeRequests()
         _ = store.controlInteractionChannel.add(event: EventFactory.makePermission(), transport: MockResponseTransport())
-        XCTAssertEqual(store.counts.activeRequests, baseline + 1)
-    }
-
-    // MARK: - Mark all as read
-
-    func testMarkAllAsReadZeroesUnread() {
-        _ = ControlSurfaceTestFactory.ingestNotification(body: "m-\(UUID().uuidString)", into: store)
-        XCTAssertGreaterThan(store.unread, 0)
-
-        store.markAllAsRead()
-        XCTAssertEqual(store.unread, 0)
+        XCTAssertEqual(activeRequests(), baseline + 1)
     }
 }

@@ -183,7 +183,6 @@ final class AppStoreHotkeySyncCoordinatorTests: XCTestCase {
             mascotRuntimeSurface: { [runtimeSurface] in runtimeSurface },
             callbacks: AppStoreHotkeySyncCoordinator.OverlayCallbacks(
                 showExpandedRequest: {},
-                showExpandedAsk: { _ in },
                 showSessionSwitcher: { [weak self] in self?.showSessionSwitcherCount += 1 },
                 updateSessionSwitcher: {},
                 dismissSessionSwitcher: { [weak self] in self?.dismissSessionSwitcherCount += 1 },
@@ -223,25 +222,11 @@ private final class HotkeySyncSessionReader: ControlSessionReading {
     }
 
     var activeSessions: [AgentSession] = []
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
-    }
 }
 
 @MainActor
 private final class HotkeySyncRuntimeSurface: MascotOverlayRuntimeSurface {
     private(set) var refreshCount = 0
-
-    func handleEventTrigger(_ trigger: MascotRuntimeEventTrigger) {}
 
     func setMascotInput(
         name: String,

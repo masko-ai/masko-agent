@@ -12,7 +12,6 @@ struct AgentAppSpecTests {
         let id: String
         let connectorId: String
         let attentionPriority: Double
-        let reportsActivityDetail: Bool
         let cacheOn: HookEventType?
         let dismissOnCacheWhileActive: Bool
         let dismissAllOn: Set<HookEventType>
@@ -28,34 +27,34 @@ struct AgentAppSpecTests {
 
     private let table: [Expected] = [
         Expected(spec: .claudeCode, id: "claude-code", connectorId: "claude-code-hooks",
-                 attentionPriority: 95, reportsActivityDetail: true, cacheOn: .preToolUse,
+                 attentionPriority: 95, cacheOn: .preToolUse,
                  dismissOnCacheWhileActive: false,
                  dismissAllOn: [.stop, .userPromptSubmit, .sessionEnd],
                  dismissByToolUseOn: [.postToolUse, .postToolUseFailure]),
         Expected(spec: .codex, id: "codex", connectorId: "codex-hooks",
-                 attentionPriority: 95, reportsActivityDetail: true, cacheOn: .preToolUse,
+                 attentionPriority: 95, cacheOn: .preToolUse,
                  dismissOnCacheWhileActive: true,
                  dismissAllOn: [.stop, .userPromptSubmit],
                  dismissByToolUseOn: [.postToolUse, .postToolUseFailure]),
         Expected(spec: .cursor, id: "cursor", connectorId: "cursor-hooks",
-                 attentionPriority: 90, reportsActivityDetail: true, cacheOn: nil,
+                 attentionPriority: 90, cacheOn: nil,
                  dismissOnCacheWhileActive: false, dismissAllOn: [], dismissByToolUseOn: []),
         Expected(spec: .hermes, id: "hermes", connectorId: "hermes",
-                 attentionPriority: 95, reportsActivityDetail: true, cacheOn: .preToolUse,
+                 attentionPriority: 95, cacheOn: .preToolUse,
                  dismissOnCacheWhileActive: true,
                  dismissAllOn: [.stop, .stopFailure, .userPromptSubmit],
                  dismissByToolUseOn: [.postToolUse, .postToolUseFailure]),
         Expected(spec: .kimiCode, id: "kimi-code", connectorId: "kimi-code-hooks",
-                 attentionPriority: 95, reportsActivityDetail: true, cacheOn: .preToolUse,
+                 attentionPriority: 95, cacheOn: .preToolUse,
                  dismissOnCacheWhileActive: false,
                  dismissAllOn: [.stop, .stopFailure, .interrupt, .sessionEnd, .userPromptSubmit],
                  dismissByToolUseOn: [.permissionResult, .postToolUse, .postToolUseFailure]),
         Expected(spec: .openCode, id: "opencode", connectorId: "opencode-plugin",
-                 attentionPriority: 95, reportsActivityDetail: true, cacheOn: .permissionRequest,
+                 attentionPriority: 95, cacheOn: .permissionRequest,
                  dismissOnCacheWhileActive: false,
                  dismissAllOn: fullStops, dismissByToolUseOn: fullResults),
         Expected(spec: .grokBuild, id: "grok-build", connectorId: "grok-build-hooks",
-                 attentionPriority: 95, reportsActivityDetail: true, cacheOn: .preToolUse,
+                 attentionPriority: 95, cacheOn: .preToolUse,
                  dismissOnCacheWhileActive: false,
                  dismissAllOn: fullStops, dismissByToolUseOn: fullResults),
     ]
@@ -69,7 +68,6 @@ struct AgentAppSpecTests {
             #expect(AgentSource(appId: row.id) != nil, "\(row.id)")
             #expect(app.subscriptions == [.connector(row.connectorId), .interaction(row.connectorId)])
             #expect(row.spec.attentionPriority == row.attentionPriority, "\(row.id)")
-            #expect(row.spec.reportsActivityDetail == row.reportsActivityDetail, "\(row.id)")
             #expect(row.spec.permissions?.cacheOn == row.cacheOn, "\(row.id)")
             #expect((row.spec.permissions?.dismissOnCacheWhileActive ?? false) == row.dismissOnCacheWhileActive, "\(row.id)")
             #expect((row.spec.permissions?.dismissAllOn ?? []) == row.dismissAllOn, "\(row.id)")

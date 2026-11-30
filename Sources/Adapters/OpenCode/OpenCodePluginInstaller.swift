@@ -36,10 +36,6 @@ enum OpenCodePluginInstaller {
         var registered: Bool {
             openCodeAvailable && pluginInstalled && pluginCurrent && tokenCurrent
         }
-
-        var hasLocalFootprint: Bool {
-            pluginInstalled || tokenCurrent
-        }
     }
 
     enum InstallError: LocalizedError {
@@ -89,10 +85,6 @@ enum OpenCodePluginInstaller {
 
     static func isTokenWritten() -> Bool {
         HTTPTokenFile.isCurrent()
-    }
-
-    static func isRegistered() -> Bool {
-        status().registered
     }
 
     static func install() throws {

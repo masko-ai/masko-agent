@@ -185,8 +185,6 @@ final class AppUpdater: NSObject {
         driver.automaticallyDownloadsUpdates = true
     }
 
-    var canCheckForUpdates: Bool { driver?.canCheckForUpdates ?? false }
-
     var hasUpdate: Bool { availableVersion != nil }
 
     /// The menu bar's "Check for updates": Sparkle's check window, then its

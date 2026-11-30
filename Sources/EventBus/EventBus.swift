@@ -28,8 +28,6 @@ import Foundation
 final class EventBus {
     // MARK: - Backing stores and Control ports
 
-    /// Live notification counts, read for the per-source unread raw inputs.
-    let notificationCounts: () -> NotificationCounts
     let runtimeControlPorts: AppRuntimeControlPorts
     private let interactionCoordinator: ControlInteractionCoordinator
 
@@ -132,11 +130,9 @@ final class EventBus {
     // MARK: - Init
 
     init(
-        notificationCounts: @escaping () -> NotificationCounts,
         runtimeControlPorts: AppRuntimeControlPorts,
         interactionCoordinator: ControlInteractionCoordinator
     ) {
-        self.notificationCounts = notificationCounts
         self.runtimeControlPorts = runtimeControlPorts
         self.interactionCoordinator = interactionCoordinator
     }

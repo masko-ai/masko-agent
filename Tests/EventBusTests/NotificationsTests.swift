@@ -1,7 +1,7 @@
 import XCTest
 @testable import masko
 
-/// Tests that passive notification and session effects are explicit Control
+/// Tests that session effects and active requests are explicit Control
 /// submissions from app/runtime code.
 ///
 /// Note: ``NotificationStore`` persists to disk, so these tests use
@@ -32,35 +32,7 @@ final class NotificationsTests: XCTestCase {
         sandbox = nil
     }
 
-    // MARK: - Helpers
-
-    // MARK: - Notification history
-
-    func testSingleNotificationLandsInHistory() {
-        let marker = "unique-\(UUID().uuidString)"
-
-        ControlSurfaceTestFactory.ingestNotification(body: marker, into: notifications)
-
-        let found = notifications.notifications.contains { $0.body == marker }
-        XCTAssertTrue(found, "Submitted notification should appear in history")
-    }
-
-    func testFiveNotificationsGrowHistory() {
-        let markers = (0..<5).map { _ in "task-\(UUID().uuidString)" }
-        for marker in markers {
-            ControlSurfaceTestFactory.ingestNotification(
-                body: marker,
-                into: notifications
-            )
-        }
-
-        for marker in markers {
-            XCTAssertTrue(
-                notifications.notifications.contains { $0.body == marker },
-                "Notification \(marker) should appear in history"
-            )
-        }
-    }
+    // MARK: - Sessions
 
     func testSessionStoreRecordsExplicitSessionEvents() {
         let sessionA = "s-A-\(UUID().uuidString.prefix(6))"

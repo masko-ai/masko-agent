@@ -46,10 +46,7 @@ final class AppRuntimeMascotControl {
         inputArbiter.reactionFinished(requestIds: requestIds)
     }
 
-    func context(
-        for appId: String,
-        currentMascot: @escaping () -> MascotRuntimeSnapshot? = { nil }
-    ) -> MascotContext {
+    func context(for appId: String) -> MascotContext {
         // One builder for every mascot request. The target (family vs named)
         // is the only axis of variation; arbitration, TTL, dedupe, and
         // lifetime are shared.
@@ -89,7 +86,6 @@ final class AppRuntimeMascotControl {
         }
 
         return MascotContext(
-            current: currentMascot,
             place: { [placeMascot, publish] preference, animated in
                 // The id only names this request in the inspector timeline.
                 let id = UUID().uuidString
@@ -113,62 +109,8 @@ final class AppRuntimeMascotControl {
             action: { name, priority, routingPolicy, inputLifetime, mode, ttl, dedupeKey in
                 requestInput(.action(name), priority, mode, routingPolicy, inputLifetime, nil, ttl, dedupeKey)
             },
-            speech: { [speechSurface, inputArbiter, publish] text, priority, mode, ttl, typing, linkedBehavior, dedupeKey in
-                let request = MascotSpeechRequest(
-                    source: appId,
-                    text: text,
-                    priority: priority,
-                    mode: mode,
-                    ttl: ttl,
-                    typing: typing,
-                    linkedBehavior: linkedBehavior,
-                    dedupeKey: dedupeKey
-                )
-                publish(MascotInput(
-                    stage: .requested,
-                    name: "mascot.speech",
-                    source: appId,
-                    appId: appId,
-                    metadata: [
-                        "id": request.id,
-                        "priority": String(priority),
-                        "mode": mode.rawValue,
-                        "typing": String(typing),
-                        "linkedBehavior": linkedBehavior?.rawValue ?? ""
-                    ]
-                ))
-                if let linkedBehavior {
-                    let routingPolicy: MascotRoutingPolicy = linkedBehavior == .error
-                        ? MascotRoutingPolicy(delivery: .reflex, entry: .startTargetLoop)
-                        : .settledPath
-                    let behaviorRequest = MascotRequestedInput(
-                        id: "\(request.id)-speech-behavior",
-                        source: appId,
-                        appId: appId,
-                        target: .behavior(linkedBehavior),
-                        mode: .interrupt,
-                        routingPolicy: routingPolicy,
-                        priority: priority,
-                        payload: nil,
-                        expiresAt: ttl.map { Date().addingTimeInterval($0) },
-                        dedupeKey: "speech:\(request.id)"
-                    )
-                    publish(MascotInput(
-                        stage: .requested,
-                        name: behaviorRequest.name,
-                        source: appId,
-                        appId: appId,
-                        metadata: behaviorRequest.inputMetadata
-                    ))
-                    inputArbiter.upsert(behaviorRequest)
-                }
-                return speechSurface.submit(request)
-            },
             clear: { [inputArbiter] inputId in
                 inputArbiter.clear(id: inputId)
-            },
-            clearSpeech: { [speechSurface] speechId in
-                speechSurface.clear(id: speechId)
             },
             transaction: { [inputArbiter, publish] build in
                 var transaction = MascotInputTransaction(source: appId)
@@ -186,9 +128,6 @@ final class AppRuntimeMascotControl {
             },
             clearBehaviorByKey: { [inputArbiter] key, scope in
                 inputArbiter.clear(source: appId, dedupeKey: scope.dedupeKey(for: key))
-            },
-            clearSpeechByKey: { [speechSurface] key, scope in
-                speechSurface.clear(source: appId, dedupeKey: scope.dedupeKey(for: key))
             },
             supportsInput: { [self] name in
                 self.supportsInput(name)

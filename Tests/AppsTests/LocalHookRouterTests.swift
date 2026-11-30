@@ -76,14 +76,6 @@ struct LocalHookRouterTests {
 
     // MARK: - Helpers
 
-    private func makeBus() -> (EventBus, TestSandbox) {
-        let sandbox = TestSandbox()
-        let notifications = NotificationStore(storageDirectory: sandbox.directory)
-        let sessions = SessionStore()
-        let bus = ControlSurfaceTestFactory.eventBus(notifications: notifications, sessions: sessions)
-        return (bus, sandbox)
-    }
-
     /// Build a router + its dependencies. The registry is shared so the test
     /// can register stub connectors before triggering callbacks.
     private func makeRouter() -> (LocalHookRouter, LocalServer, ConnectorRegistry) {
@@ -135,7 +127,7 @@ struct LocalHookRouterTests {
 
     @Test("wire() sets onEventReceived on the local server")
     func wireInstallsOnEventReceived() {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, _) = makeRouter()
@@ -146,7 +138,7 @@ struct LocalHookRouterTests {
 
     @Test("wire() sets onPermissionRequest on the local server")
     func wireInstallsOnPermissionRequest() {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, _) = makeRouter()
@@ -157,7 +149,7 @@ struct LocalHookRouterTests {
 
     @Test("permission hook routes to registered connector")
     func permissionHookRoutesToRegisteredConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -182,7 +174,7 @@ struct LocalHookRouterTests {
 
     @Test("unmatched permission hook is closed")
     func unmatchedPermissionHookIsClosed() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, _) = makeRouter()
@@ -209,7 +201,7 @@ struct LocalHookRouterTests {
 
     @Test("claude event with no claude connector is dropped")
     func claudeEventDropsWithoutConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, _) = makeRouter()
@@ -224,7 +216,7 @@ struct LocalHookRouterTests {
 
     @Test("claude event with registered claude connector routes there, not to the bus")
     func claudeEventRoutesToRegisteredConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -242,7 +234,7 @@ struct LocalHookRouterTests {
 
     @Test("real Claude SessionStart routes to Claude once hook-sender tags it")
     func taggedClaudeSessionStartRoutesToClaudeConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -283,7 +275,7 @@ struct LocalHookRouterTests {
     /// Code sessions. Claude Code's own hooks already deliver those turns.
     @Test("old Cowork plugin hook is dropped, not routed to Claude")
     func oldCoworkPluginHookIsDropped() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -302,7 +294,7 @@ struct LocalHookRouterTests {
 
     @Test("codex event with no codex connector is dropped")
     func codexEventDropsWhenUnregistered() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, _) = makeRouter()
@@ -344,7 +336,7 @@ struct LocalHookRouterTests {
 
     @Test("codex event with registered codex connector routes there")
     func codexEventRoutesToRegisteredConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -365,7 +357,7 @@ struct LocalHookRouterTests {
 
     @Test("Kimi event routes only to the Kimi connector")
     func kimiEventRoutesToRegisteredConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -388,7 +380,7 @@ struct LocalHookRouterTests {
 
     @Test("Grok event routes only to the Grok connector")
     func grokEventRoutesToRegisteredConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -411,7 +403,7 @@ struct LocalHookRouterTests {
 
     @Test("unknown explicit source does not route to claude connector")
     func unknownSourceDoesNotRouteToClaudeConnector() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()
@@ -433,7 +425,7 @@ struct LocalHookRouterTests {
 
     @Test("multiple claude events are each forwarded to the registered connector")
     func multipleClaudeEventsAllForwarded() async throws {
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         let (router, localServer, registry) = makeRouter()

@@ -5,7 +5,7 @@ import SwiftUI
 /// or expanded (fullscreen panel) mode. Handles all 3 permission types:
 /// ExitPlanMode (plan), AskUserQuestion, and standard permissions.
 ///
-/// State is shared via `ControlInteractionReading.interactionState(for:)` so
+/// State is shared via `NotificationStore.interactionState(for:)` so
 /// selections and feedback survive expand/collapse transitions.
 struct RequestContentView: View {
     let state: InteractionDisplayState
@@ -36,9 +36,6 @@ struct RequestContentView: View {
     private var isPlan: Bool { state.requestStyle == .planApproval }
     private var isQuestion: Bool { state.requestStyle == .question }
     private var questions: [ParsedQuestion] { content.questions }
-    private var supportsOverlayResponses: Bool {
-        state.supportsOverlayResponses
-    }
     private var isOpenTerminalFallback: Bool {
         state.isOpenTerminalFallback
     }
@@ -46,14 +43,10 @@ struct RequestContentView: View {
     private var isExpanded: Bool { mode == .expanded }
 
     // Sizing
-    private var headerFont: CGFloat { isExpanded ? 15 : 13 }
     private var bodyFont: CGFloat { isExpanded ? 14 : 11 }
     private var codeFont: CGFloat { isExpanded ? 13 : 10 }
-    private var iconFont: CGFloat { isExpanded ? 14 : 11 }
-    private var optionFont: CGFloat { isExpanded ? 13 : 11 }
     private var outerPadding: CGFloat { isExpanded ? 24 : 8 }
     private var innerSpacing: CGFloat { isExpanded ? 12 : 5 }
-    private var contentMaxHeight: CGFloat? { isExpanded ? nil : (isPlan ? 160 : 300) }
     /// 1.5 line height for body copy (lineSpacing is the extra space above 1.0).
     private var bodyLineSpacing: CGFloat { bodyFont * 0.5 }
 

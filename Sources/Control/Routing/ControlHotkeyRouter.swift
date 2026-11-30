@@ -9,7 +9,6 @@ import Foundation
 final class ControlHotkeyRouter {
     struct OverlayCallbacks {
         var showExpandedRequest: () -> Void
-        var showExpandedAsk: (UUID) -> Void
         var showSessionSwitcher: () -> Void
         var updateSessionSwitcher: () -> Void
         var dismissSessionSwitcher: () -> Void
@@ -17,7 +16,6 @@ final class ControlHotkeyRouter {
 
         static let noop = OverlayCallbacks(
             showExpandedRequest: {},
-            showExpandedAsk: { _ in },
             showSessionSwitcher: {},
             updateSessionSwitcher: {},
             dismissSessionSwitcher: {},
@@ -224,13 +222,8 @@ final class ControlHotkeyRouter {
     }
 
     private func expandTopRequest() {
-        switch interactionSurface.topExpansionTarget() {
-        case .activeRequest:
+        if interactionSurface.hasExpandableRequest {
             callbacks.showExpandedRequest()
-        case .ask(let id):
-            callbacks.showExpandedAsk(id)
-        case nil:
-            break
         }
     }
 

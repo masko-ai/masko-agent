@@ -3,9 +3,14 @@ import XCTest
 @testable import masko
 
 final class CodexEventMapperTests: XCTestCase {
+    private let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
+    private var fileURL: URL { URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl") }
+    /// A CLI session in the test project.
+    private var context: CodexSessionContext {
+        CodexSessionContext(sessionId: sessionId, cwd: "/Users/test/project", source: "cli", originator: "codex_cli_rs")
+    }
+
     func testSessionMetaMapsToSessionStartForDesktop() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"session_meta","payload":{"id":"\(sessionId)","cwd":"/Users/test/project","source":"vscode","originator":"Codex Desktop","cli_version":"0.108.0-alpha.12"}}
         """
@@ -22,8 +27,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testSessionMetaMapsToDesktopForExecSourceWhenOriginatorIsDesktop() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"session_meta","payload":{"id":"\(sessionId)","cwd":"/Users/test/project","source":"exec","originator":"Codex Desktop"}}
         """
@@ -35,8 +38,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testSessionMetaMapsExecSourceToCliWhenOriginatorIsCodexExec() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"session_meta","payload":{"id":"\(sessionId)","cwd":"/Users/test/project","source":"exec","originator":"codex_exec"}}
         """
@@ -48,8 +49,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testSessionMetaMapsToDesktopForVscodeVariantSource() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"session_meta","payload":{"id":"\(sessionId)","cwd":"/Users/test/project","source":"vscode-insiders"}}
         """
@@ -61,14 +60,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testTaskEventsMapToRunningAndStop() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
 
         let startLine = """
         {"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_123"}}
@@ -94,14 +85,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testTaskCompleteQuestionOnlyEmitsStop() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn_question","last_agent_message":"Which remote should I use for the dry-run push?"}}
         """
@@ -114,14 +97,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testEventMsgRequestUserInputMapsToQuestionPermissionRequest() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"request_user_input","call_id":"call_q_evt","questions":[{"id":"q1","question":"Pick one option","options":[{"label":"A","description":"First"}]}]}}
         """#
@@ -138,14 +113,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testEventMsgExecApprovalRequestMapsToPreToolAndPermission() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"exec_approval_request","call_id":"call_exec_evt","command":["git","push"],"cwd":"/Users/test/project","reason":"Need network access to push","parsed_cmd":[]}}
         """#
@@ -168,14 +135,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testExecApprovalRequestMapsPrefixRuleToPermissionSuggestion() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"exec_approval_request","call_id":"call_exec_prefix","command":["git","push"],"cwd":"/Users/test/project","reason":"Need network access to push","prefix_rule":["git","push"],"parsed_cmd":[]}}
         """#
@@ -192,14 +151,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testEventMsgExecCommandBeginAndEndMapToToolLifecycle() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
 
         let beginLine = #"""
         {"type":"event_msg","payload":{"type":"exec_command_begin","call_id":"call_exec_begin","command":["bash","-lc","ls"],"cwd":"/Users/test/project","parsed_cmd":[],"turn_id":"turn_1"}}
@@ -225,14 +176,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testCompactedEventMapsToPostCompact() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"compacted","payload":{"message":"context compacted"}}
         """
@@ -246,14 +189,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testContextCompactedEventMessageMapsToPostCompact() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"event_msg","payload":{"type":"context_compacted"}}
         """
@@ -266,14 +201,12 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testItemCompletedIsNotATurnCompletion() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
             sessionId: sessionId,
             cwd: "/Users/test/project",
             source: "vscode",
             originator: "Codex Desktop"
         )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let lines = [
             ##"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn_plan","item":{"type":"Plan","id":"plan_1","text":"# Do the thing\n\n- step"}}}"##,
             #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"turn_1","item":{"type":"Reasoning","id":"rs_1","summary_text":[],"raw_content":[]}}}"#,
@@ -287,14 +220,12 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testRequestUserInputAsyncMapsTitleAndStringOptionsToQuestionRequest() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
             sessionId: sessionId,
             cwd: "/Users/test/project",
             source: "vscode",
             originator: "Codex Desktop"
         )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Which browser should I use?\",\"options\":[\"Safari\",\"Chrome\"]}]}","call_id":"call_async_q"}}
         """#
@@ -315,14 +246,12 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testAsyncQuestionReceiptIsNotAToolCompletionAndReplyIsAPrompt() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         var context: CodexSessionContext? = CodexSessionContext(
             sessionId: sessionId,
             cwd: "/Users/test/project",
             source: "vscode",
             originator: "Codex Desktop"
         )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let call = #"""
         {"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Which browser should I use?\"}]}","call_id":"call_async_q"}}
         """#
@@ -344,14 +273,12 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testTopLevelFunctionCallRecordsMapLikeResponseItems() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         var context: CodexSessionContext? = CodexSessionContext(
             sessionId: sessionId,
             cwd: "/Users/test/project",
             source: "cli",
             originator: "codex_cli_rs"
         )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         // Older logs: top-level records whose payload has no type of its own.
         let call = #"""
         {"type":"function_call","payload":{"name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Pick one\"}]}","call_id":"call_legacy_q"}}
@@ -414,14 +341,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testReviewModeEventsMapToConfigChange() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
 
         let enteredLine = #"""
         {"type":"event_msg","payload":{"type":"entered_review_mode","target":{"type":"uncommittedChanges"}}}
@@ -441,14 +360,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testAgentMessageAndReasoningEventMessagesMapToNotifications() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
 
         let agentMessageLine = #"""
         {"type":"event_msg","payload":{"type":"agent_message","message":"Implemented the fix."}}
@@ -470,14 +381,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testCommentaryAgentQuestionSynthesizesAskUserQuestionPermissionRequest() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"Which remote should I use for the dry-run push?"}}
         """#
@@ -503,14 +406,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testFinalAnswerAgentMessageWithEmptyTextIsIgnored() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"agent_message","phase":"final_answer","message":"   "}}
         """#
@@ -521,14 +416,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testTokenCountEventMessageMapsToNotification() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":11.0},"secondary":{"used_percent":14.0}}}}
         """#
@@ -540,14 +427,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testTokenCountCarriesAbsoluteUsageFields() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":13500,"cached_input_tokens":3456,"output_tokens":848,"reasoning_output_tokens":793,"total_tokens":14348}},"rate_limits":null}}
         """#
@@ -564,14 +443,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemMessageMapsToNotification() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done with implementation"}]}}
         """#
@@ -585,14 +456,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemCommentaryAssistantMessageIsIgnoredToAvoidDuplicateNotification() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Still working"}]}}
         """#
@@ -603,14 +466,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemFinalAnswerAssistantMessageIsIgnoredToAvoidDuplicateNotification() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Done"}]}}
         """#
@@ -621,14 +476,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemUserMessageIsIgnoredToAvoidInstructionNoise() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"User prompt"}]}}
         """#
@@ -639,14 +486,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemReasoningMapsToNotification() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Inspecting test suite"}]}}
         """#
@@ -660,14 +499,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemWebSearchCallMapsToToolLifecycle() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"web_search_call","status":"completed","action":{"type":"search","query":"codex docs","queries":["codex docs"]}}}
         """#
@@ -682,14 +513,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testResponseItemWebSearchCallMapsPayloadErrorsToFailure() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"web_search_call","action":{"type":"search","query":"codex docs"},"error":{"message":"search backend unavailable"}}}
         """#
@@ -703,14 +526,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testFunctionCallMapsToToolEvents() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
 
         let callLine = #"""
         {"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_abc","arguments":"{\"cmd\":\"ls -la\"}"}}
@@ -736,14 +551,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testCustomToolCallReadsInputFieldAndSynthesizesPermissionRequest() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"custom_tool_call","name":"exec_command","call_id":"call_custom_perm","input":"{\"cmd\":\"git push\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"Need network access to push\"}"}}
         """#
@@ -764,14 +571,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testFunctionCallOutputDetectsFailureFromExitCodeTextWithoutStatus() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"function_call_output","call_id":"call_fail_text","output":"Exit code: 1\nWall time: 0.1 seconds\nOutput:\npermission denied"}}
         """#
@@ -787,14 +586,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testCustomToolCallOutputDetectsFailureFromErrorPayloadWithoutStatus() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_custom_fail","output":"{\"error\":\"tool crashed\"}"}}
         """#
@@ -809,7 +600,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testCustomToolCallOutputDetectsFailureFromMetadataExitCodeAndPreservesToolName() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let context = CodexSessionContext(
             sessionId: sessionId,
             cwd: "/Users/test/project",
@@ -817,7 +607,6 @@ final class CodexEventMapperTests: XCTestCase {
             originator: "codex_cli_rs",
             toolNamesByCallId: ["call_custom_apply_patch": "apply_patch"]
         )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_custom_apply_patch","output":"{\"output\":\"patch failed\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":0.1}}"}}
         """#
@@ -834,14 +623,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testFunctionCallWithEscalatedSandboxEmitsPermissionRequest() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_perm_1","arguments":"{\"cmd\":\"git push\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"Need network access to push branch\"}"}}
         """#
@@ -862,14 +643,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testFunctionCallPermissionRequestIncludesPrefixRuleSuggestion() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_perm_rule","arguments":"{\"cmd\":\"git push\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"Need network access to push branch\",\"prefix_rule\":[\"git\",\"push\"]}"}}
         """#
@@ -885,14 +658,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testRequestUserInputMapsToAskUserQuestionPermissionRequest() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let context = CodexSessionContext(
-            sessionId: sessionId,
-            cwd: "/Users/test/project",
-            source: "cli",
-            originator: "codex_cli_rs"
-        )
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = #"""
         {"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"call_question_1","arguments":"{\"questions\":[{\"id\":\"choice\",\"question\":\"Which option should we use?\",\"options\":[{\"label\":\"A\",\"description\":\"First\"},{\"label\":\"B\",\"description\":\"Second\"}]}]}"}}
         """#
@@ -914,8 +679,6 @@ final class CodexEventMapperTests: XCTestCase {
     }
 
     func testSessionIdFallsBackToFilename() throws {
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = URL(fileURLWithPath: "/tmp/rollout-2026-03-09T23-54-07-\(sessionId).jsonl")
         let line = """
         {"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_456"}}
         """

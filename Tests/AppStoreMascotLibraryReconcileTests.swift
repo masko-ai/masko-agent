@@ -138,35 +138,7 @@ final class AppStoreMascotLibraryReconcileTests: XCTestCase {
     }
 
     private func encodedConfig(name: String) throws -> Data {
-        try JSONEncoder().encode(
-            MaskoAnimationConfig(
-                version: "1.0",
-                name: name,
-                initialNode: "idle",
-                autoPlay: true,
-                nodes: [
-                    MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-                ],
-                edges: [
-                    MaskoAnimationEdge(
-                        id: "idle-loop",
-                        source: "idle",
-                        target: "idle",
-                        isLoop: true,
-                        duration: 1.0,
-                        conditions: nil,
-                        conditionGroups: nil,
-                        videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                        priority: nil,
-                        speed: nil,
-                        sound: nil,
-                        movement: nil
-                    ),
-                ],
-                inputs: nil,
-                physics: nil
-            )
-        )
+        try JSONEncoder().encode(MascotFixtures.idleOnly(name: name))
     }
 
     private func marketplaceResponse(

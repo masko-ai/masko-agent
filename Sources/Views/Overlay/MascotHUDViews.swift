@@ -1,24 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// What the developer debug panel and mask overlay show about the player.
-@MainActor
-protocol MascotDebugHUDSource: AnyObject {
-    var debugTitle: String { get }
-    var debugLastInput: String? { get }
-    var debugLastInputTime: Date? { get }
-    var debugLastResult: String? { get }
-    var debugLines: [String] { get }
-    var debugMaskInsets: (top: CGFloat, bottom: CGFloat, left: CGFloat, right: CGFloat) { get set }
-}
-
 // MARK: - Stats HUD View (mascot-hosted chrome)
 
-/// Stats pill and debug HUD. In the main mascot runtime this is rendered inside
-/// the shared mascot overlay host, so it moves with the mascot without a
-/// separate stats window.
+/// Stats pill. In the main mascot runtime this is rendered inside the shared
+/// mascot overlay host, so it moves with the mascot without a separate stats
+/// window.
 struct StatsHUDView: View {
-    let debugSource: any MascotDebugHUDSource
     let agentStatsChannel: AgentStatsDisplayChannel
     let controlFocusSurface: ControlFocusSurface
     let displayState: MascotOverlayDisplayState
@@ -30,17 +18,7 @@ struct StatsHUDView: View {
         let _ = PerfMonitor.shared.track(.viewBodyStatsHUD)
         #endif
         VStack(spacing: 4) {
-            if displayState.isDebugVisible {
-                DebugHUD(source: debugSource)
-            }
-
-            #if DEBUG
-            if displayState.isDebugVisible {
-                PerfOverlayView()
-            }
-            #endif
-
-            if displayState.isStatsVisible && !displayState.isStatsAutoHidden {
+            if !displayState.isStatsAutoHidden {
                 StatsOverlayView(
                     agentStatsChannel: agentStatsChannel,
                     controlFocusSurface: controlFocusSurface
@@ -251,107 +229,3 @@ struct MascotSpeechBubbleView: View {
         }
     }
 }
-
-// MARK: - Mask Debug Overlay
-
-/// Shows the computed mask bounding box as a colored rectangle over the mascot.
-/// Green border = visible area (where opaque pixels are).
-/// Red areas = transparent padding (insets).
-struct MaskDebugOverlay: View {
-    let insets: (top: CGFloat, bottom: CGFloat, left: CGFloat, right: CGFloat)
-
-    var body: some View {
-        GeometryReader { geo in
-            let t = insets.top
-            let b = insets.bottom
-            let l = insets.left
-            let r = insets.right
-
-            ZStack {
-                // Red tint on transparent padding areas
-                VStack(spacing: 0) {
-                    Color.red.opacity(0.3).frame(height: t)
-                    Spacer()
-                    Color.red.opacity(0.3).frame(height: b)
-                }
-                HStack(spacing: 0) {
-                    Color.red.opacity(0.3).frame(width: l)
-                    Spacer()
-                    Color.red.opacity(0.3).frame(width: r)
-                }
-
-                // Green border around visible area
-                Rectangle()
-                    .stroke(Color.green, lineWidth: 1)
-                    .padding(.top, t)
-                    .padding(.bottom, b)
-                    .padding(.leading, l)
-                    .padding(.trailing, r)
-
-                // Inset labels
-                VStack {
-                    Text("t:\(Int(t))")
-                        .offset(y: t / 2)
-                    Spacer()
-                    Text("b:\(Int(b))")
-                        .offset(y: -b / 2)
-                }
-                .font(.system(size: 8, design: .monospaced))
-                .foregroundStyle(.yellow)
-            }
-        }
-    }
-}
-
-// MARK: - Debug HUD
-
-/// Semi-transparent overlay showing the mascot engine's status
-struct DebugHUD: View {
-    let source: any MascotDebugHUDSource
-
-    var body: some View {
-        #if DEBUG
-        let _ = DebugSwiftUIChanges.isEnabled ? Self._printChanges() : ()
-        let _ = PerfMonitor.shared.track(.viewBodyDebugHUD)
-        #endif
-        VStack(alignment: .leading, spacing: 2) {
-            Text(source.debugTitle)
-                .fontWeight(.bold)
-
-            if let lastInput = source.debugLastInput {
-                let ago = timeAgo(source.debugLastInputTime)
-                Text("\(lastInput) \(ago)")
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-
-            if let result = source.debugLastResult {
-                Text(result)
-                    .foregroundStyle(result.contains("Matched") ? .green : .orange)
-            }
-
-            if !source.debugLines.isEmpty {
-                Divider().background(.white.opacity(0.3))
-                ForEach(source.debugLines, id: \.self) { line in
-                    Text(line)
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-            }
-        }
-        .font(.system(size: 9, design: .monospaced))
-        .foregroundStyle(.green)
-        .padding(6)
-        .background(Color.black.opacity(0.6))
-        .cornerRadius(4)
-        .padding(4)
-        .allowsHitTesting(false)
-    }
-
-    private func timeAgo(_ date: Date?) -> String {
-        guard let date else { return "" }
-        let seconds = Int(-date.timeIntervalSinceNow)
-        if seconds < 1 { return "now" }
-        if seconds < 60 { return "\(seconds)s ago" }
-        return "\(seconds / 60)m ago"
-    }
-}
-

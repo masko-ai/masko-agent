@@ -2,7 +2,6 @@ import Foundation
 
 struct AgentLifecycleMappingPolicy {
     let sessionSource: AgentSource
-    let userPromptCreatesRunningSession: Bool
     let postToolUseCreatesRunningSession: Bool
     let postCompactSessionKind: AgentSessionEvent.Kind
     let completedStopSessionKind: AgentSessionEvent.Kind
@@ -14,14 +13,12 @@ struct AgentLifecycleMappingPolicy {
 
     init(
         sessionSource: AgentSource,
-        userPromptCreatesRunningSession: Bool = true,
         postToolUseCreatesRunningSession: Bool = true,
         postCompactSessionKind: AgentSessionEvent.Kind = .running,
         completedStopSessionKind: AgentSessionEvent.Kind = .idle,
         interruptedStopSessionKind: AgentSessionEvent.Kind = .idle
     ) {
         self.sessionSource = sessionSource
-        self.userPromptCreatesRunningSession = userPromptCreatesRunningSession
         self.postToolUseCreatesRunningSession = postToolUseCreatesRunningSession
         self.postCompactSessionKind = postCompactSessionKind
         self.completedStopSessionKind = completedStopSessionKind
@@ -97,20 +94,6 @@ enum AgentEventLifecycleMapper {
         }
     }
 
-    static func lifecycleInput(
-        from event: AgentEvent,
-        policy: AgentLifecycleMappingPolicy,
-        hasActivePermissionRequest: Bool
-    ) -> AgentLifecycleInput {
-        AgentLifecycleInput(
-            kind: lifecycleKind(for: event),
-            sessionId: event.sessionId ?? "unknown-session",
-            source: policy.sessionSource.appId,
-            projectName: event.projectName,
-            hasActivePermissionRequest: hasActivePermissionRequest
-        )
-    }
-
     private static func sessionKind(
         for event: AgentEvent,
         policy: AgentLifecycleMappingPolicy
@@ -119,9 +102,7 @@ enum AgentEventLifecycleMapper {
         switch eventType {
         case .sessionStart:
             return .started
-        case .userPromptSubmit, .turnStarted:
-            return policy.userPromptCreatesRunningSession ? .running : nil
-        case .preToolUse, .permissionRequest:
+        case .userPromptSubmit, .turnStarted, .preToolUse, .permissionRequest:
             return .running
         case .postToolUse, .postToolUseFailure:
             // Codex can deliver a late tool completion after Escape has
@@ -149,20 +130,6 @@ enum AgentEventLifecycleMapper {
             return .subagentStopped(id: event.agentId)
         case .permissionResult, .permissionDenied, .sessionHeartbeat, .notification, .taskCompleted, .teammateIdle, .configChange, .worktreeCreate, .worktreeRemove:
             return nil
-        }
-    }
-
-    private static func lifecycleKind(for event: AgentEvent) -> AgentLifecycleInput.Kind {
-        guard let eventType = event.eventType else { return .other }
-        switch eventType {
-        case .interrupt, .stopCancelled:
-            return .interrupted
-        case .stop:
-            return isInterruptedStop(event) ? .interrupted : .completed
-        case .stopFailure:
-            return .failed
-        default:
-            return .other
         }
     }
 

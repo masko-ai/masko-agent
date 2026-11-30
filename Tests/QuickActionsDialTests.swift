@@ -149,9 +149,7 @@ final class QuickActionsDialTests: XCTestCase {
             initialNode: "idle",
             autoPlay: config.autoPlay,
             nodes: [MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: "https://example.com/idle.png")],
-            edges: config.edges,
-            inputs: nil,
-            physics: nil
+            edges: config.edges
         )
         XCTAssertEqual(MascotThumbnail.url(for: config)?.absoluteString, "https://example.com/idle.png")
         XCTAssertNil(MascotThumbnail.url(for: MascotFixtures.config(name: "No picture")))

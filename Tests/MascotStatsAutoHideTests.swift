@@ -3,7 +3,6 @@ import XCTest
 
 @MainActor
 final class MascotStatsAutoHideTests: XCTestCase {
-    private var suiteName: String!
     private var displayState: MascotOverlayDisplayState!
     private var timers: AutoHideTimerFactorySpy!
     private var runner: AutoHideAnimationRunnerSpy!
@@ -11,17 +10,13 @@ final class MascotStatsAutoHideTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "MascotStatsAutoHideTests-\(UUID().uuidString)"
-        displayState = MascotOverlayDisplayState(
-            preferences: MascotOverlayPreferences(defaults: UserDefaults(suiteName: suiteName)!)
-        )
+        displayState = MascotOverlayDisplayState()
         timers = AutoHideTimerFactorySpy()
         runner = AutoHideAnimationRunnerSpy()
         isOverlayActive = true
     }
 
     override func tearDown() {
-        UserDefaults().removePersistentDomain(forName: suiteName)
         displayState = nil
         timers = nil
         runner = nil

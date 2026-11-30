@@ -32,14 +32,6 @@ struct MaskoCoreSystemAppTests {
         )
     }
 
-    private func makeBus() -> (EventBus, TestSandbox) {
-        let sandbox = TestSandbox()
-        let notifications = NotificationStore(storageDirectory: sandbox.directory)
-        let sessions = SessionStore()
-        let bus = ControlSurfaceTestFactory.eventBus(notifications: notifications, sessions: sessions)
-        return (bus, sandbox)
-    }
-
     private func waitUntil(
         // Generous deadline: the app's settle-delay Tasks (50ms) can lag far
         // behind wall-clock when the full suite runs in parallel. Passing
@@ -54,42 +46,6 @@ struct MaskoCoreSystemAppTests {
         }
     }
 
-    @Test("grabbing raw input immediately requests held contact when graph supports it")
-    func grabbingImmediatelyRequestsHeldContactWhenSupported() throws {
-        let app = MaskoCoreSystemApp()
-        let manager = AppRuntimeManager(onMascotSupportsInput: { name in
-            name == MascotBehaviorFamily.heldContact.inputName ||
-                name == MascotBehaviorFamily.rest.inputName
-        })
-        manager.register(app)
-
-        let (bus, sandbox) = makeBus()
-        defer { bus.stopAll(); sandbox.cleanup() }
-
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
-
-        try manager.start(bus: bus)
-
-        bus.publish(MascotInput(
-            stage: .raw,
-            name: MaskoCoreSystemApp.grabbingInputName,
-            value: .bool(true),
-            source: "environment"
-        ))
-
-        #expect(latest["behavior::heldContact"]?.boolValue == true)
-        #expect(latest["behavior::interact"] == nil)
-        #expect(latestMetadata["behavior::heldContact"]?["routing.delivery"] == "reflex")
-        #expect(latestMetadata["behavior::heldContact"]?["routing.entry"] == "startTargetLoop")
-        #expect(latest["behavior::priority"]?.doubleValue == 64)
-    }
-
     @Test("picked up raw input requests held contact when graph supports it")
     func pickedUpRequestsHeldContactWhenSupported() throws {
         let app = MaskoCoreSystemApp()
@@ -99,16 +55,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -119,13 +69,13 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::heldContact"]?.boolValue == true)
-        #expect(latest["behavior::interact"] == nil)
-        #expect(latestMetadata["behavior::heldContact"]?["loopExitMode"] == "immediate")
-        #expect(latestMetadata["behavior::heldContact"]?["routing.delivery"] == "reflex")
-        #expect(latestMetadata["behavior::heldContact"]?["routing.entry"] == "startTargetLoop")
-        #expect(latest["behavior::exclusive"]?.boolValue == true)
-        #expect(latest["behavior::priority"]?.doubleValue == 64)
+        #expect(resolved.latest["behavior::heldContact"]?.boolValue == true)
+        #expect(resolved.latest["behavior::interact"] == nil)
+        #expect(resolved.metadata["behavior::heldContact"]?["loopExitMode"] == "immediate")
+        #expect(resolved.metadata["behavior::heldContact"]?["routing.delivery"] == "reflex")
+        #expect(resolved.metadata["behavior::heldContact"]?["routing.entry"] == "startTargetLoop")
+        #expect(resolved.latest["behavior::exclusive"]?.boolValue == true)
+        #expect(resolved.latest["behavior::priority"]?.doubleValue == 64)
     }
 
     @Test("picked up raw input still requests held contact when graph is missing it")
@@ -142,7 +92,7 @@ struct MaskoCoreSystemAppTests {
         )
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -168,16 +118,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -194,10 +138,10 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::heldContact"]?.boolValue == false)
-        #expect(latest["behavior::rest"]?.boolValue == true)
-        #expect(latest["behavior::exclusive"]?.boolValue == true)
-        #expect(latest["behavior::priority"]?.doubleValue == 70)
+        #expect(resolved.latest["behavior::heldContact"]?.boolValue == false)
+        #expect(resolved.latest["behavior::rest"]?.boolValue == true)
+        #expect(resolved.latest["behavior::exclusive"]?.boolValue == true)
+        #expect(resolved.latest["behavior::priority"]?.doubleValue == 70)
     }
 
     @Test("drop without pickup does not request rest transition")
@@ -206,16 +150,10 @@ struct MaskoCoreSystemAppTests {
         let manager = AppRuntimeManager()
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -226,8 +164,8 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::rest"] == nil)
-        #expect(latest["behavior::priority"] == nil)
+        #expect(resolved.latest["behavior::rest"] == nil)
+        #expect(resolved.latest["behavior::priority"] == nil)
     }
 
     @Test("dropping picked up mascot requests cleanup rest transition")
@@ -239,16 +177,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -265,12 +197,12 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::rest"]?.boolValue == true)
-        #expect(latestMetadata["behavior::rest"]?["loopExitMode"] == "immediate")
-        #expect(latestMetadata["behavior::rest"]?["routing.delivery"] == "responsive")
-        #expect(latestMetadata["behavior::rest"]?["routing.entry"] == "followPath")
-        #expect(latest["behavior::exclusive"]?.boolValue == true)
-        #expect(latest["behavior::priority"]?.doubleValue == 70)
+        #expect(resolved.latest["behavior::rest"]?.boolValue == true)
+        #expect(resolved.metadata["behavior::rest"]?["loopExitMode"] == "immediate")
+        #expect(resolved.metadata["behavior::rest"]?["routing.delivery"] == "responsive")
+        #expect(resolved.metadata["behavior::rest"]?["routing.entry"] == "followPath")
+        #expect(resolved.latest["behavior::exclusive"]?.boolValue == true)
+        #expect(resolved.latest["behavior::priority"]?.doubleValue == 70)
     }
 
     @Test("drop release wins while clearing active grab")
@@ -282,7 +214,7 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         var latest: [String: ConditionValue] = [:]
@@ -334,16 +266,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -360,11 +286,11 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::heldShake"]?.boolValue == true)
-        #expect(latest["behavior::heldContact"]?.boolValue == false)
-        #expect(latestMetadata["behavior::heldShake"]?["routing.delivery"] == "reflex")
-        #expect(latestMetadata["behavior::heldShake"]?["routing.entry"] == "startTargetLoop")
-        #expect(latest["behavior::priority"]?.doubleValue == 74)
+        #expect(resolved.latest["behavior::heldShake"]?.boolValue == true)
+        #expect(resolved.latest["behavior::heldContact"]?.boolValue == false)
+        #expect(resolved.metadata["behavior::heldShake"]?["routing.delivery"] == "reflex")
+        #expect(resolved.metadata["behavior::heldShake"]?["routing.entry"] == "startTargetLoop")
+        #expect(resolved.latest["behavior::priority"]?.doubleValue == 74)
     }
 
     @Test("missing held shake is observed after its request wins")
@@ -382,7 +308,7 @@ struct MaskoCoreSystemAppTests {
         )
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
         try manager.start(bus: bus)
 
@@ -411,14 +337,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -429,7 +351,7 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::heldShake"] == nil)
+        #expect(resolved.latest["behavior::heldShake"] == nil)
     }
 
     @Test("held shaking false returns to held contact while still grabbed")
@@ -442,16 +364,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -475,15 +391,15 @@ struct MaskoCoreSystemAppTests {
         ))
 
         await waitUntil {
-            latest["behavior::heldShake"]?.boolValue == false &&
-                latest["behavior::heldContact"]?.boolValue == true &&
-                latestMetadata["behavior::heldContact"]?["routing.delivery"] == "responsive"
+            resolved.latest["behavior::heldShake"]?.boolValue == false &&
+                resolved.latest["behavior::heldContact"]?.boolValue == true &&
+                resolved.metadata["behavior::heldContact"]?["routing.delivery"] == "responsive"
         }
 
-        #expect(latest["behavior::heldShake"]?.boolValue == false)
-        #expect(latest["behavior::heldContact"]?.boolValue == true)
-        #expect(latestMetadata["behavior::heldContact"]?["routing.delivery"] == "responsive")
-        #expect(latestMetadata["behavior::heldContact"]?["routing.entry"] == "startEntryTransition")
+        #expect(resolved.latest["behavior::heldShake"]?.boolValue == false)
+        #expect(resolved.latest["behavior::heldContact"]?.boolValue == true)
+        #expect(resolved.metadata["behavior::heldContact"]?["routing.delivery"] == "responsive")
+        #expect(resolved.metadata["behavior::heldContact"]?["routing.entry"] == "startEntryTransition")
     }
 
     @Test("release during held shake end cancels held contact return")
@@ -496,7 +412,7 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
         var heldContactEvents: [Bool] = []
@@ -554,16 +470,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -574,12 +484,12 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::pointerHover"]?.boolValue == true)
-        #expect(latestMetadata["behavior::pointerHover"]?["routing.delivery"] == "responsive")
-        #expect(latestMetadata["behavior::pointerHover"]?["routing.entry"] == "followPath")
-        #expect(latestMetadata["behavior::pointerHover"]?["loopExitMode"] == "immediate")
-        #expect(latest["behavior::exclusive"]?.boolValue == true)
-        #expect(latest["behavior::priority"]?.doubleValue == 62)
+        #expect(resolved.latest["behavior::pointerHover"]?.boolValue == true)
+        #expect(resolved.metadata["behavior::pointerHover"]?["routing.delivery"] == "responsive")
+        #expect(resolved.metadata["behavior::pointerHover"]?["routing.entry"] == "followPath")
+        #expect(resolved.metadata["behavior::pointerHover"]?["loopExitMode"] == "immediate")
+        #expect(resolved.latest["behavior::exclusive"]?.boolValue == true)
+        #expect(resolved.latest["behavior::priority"]?.doubleValue == 62)
 
         bus.publish(MascotInput(
             stage: .raw,
@@ -588,8 +498,8 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["behavior::pointerHover"]?.boolValue == false)
-        #expect(latest["behavior::rest"]?.boolValue == true)
+        #expect(resolved.latest["behavior::pointerHover"]?.boolValue == false)
+        #expect(resolved.latest["behavior::rest"]?.boolValue == true)
     }
 
     @Test("hover falls back to held notice hover action for legacy graphs")
@@ -600,16 +510,10 @@ struct MaskoCoreSystemAppTests {
         })
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        var latestMetadata: [String: [String: String]] = [:]
-        bus.subscribe(stage: .resolved, name: nil) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-            latestMetadata[input.name] = input.metadata
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         try manager.start(bus: bus)
 
@@ -620,11 +524,11 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["action::noticeHover"]?.boolValue == true)
-        #expect(latestMetadata["action::noticeHover"]?["routing.delivery"] == "responsive")
-        #expect(latestMetadata["action::noticeHover"]?["routing.entry"] == "followPath")
-        #expect(latestMetadata["action::noticeHover"]?["priority"] == "62.0")
-        #expect(latestMetadata["action::noticeHover"]?["inputLifetime"] == "held")
+        #expect(resolved.latest["action::noticeHover"]?.boolValue == true)
+        #expect(resolved.metadata["action::noticeHover"]?["routing.delivery"] == "responsive")
+        #expect(resolved.metadata["action::noticeHover"]?["routing.entry"] == "followPath")
+        #expect(resolved.metadata["action::noticeHover"]?["priority"] == "62.0")
+        #expect(resolved.metadata["action::noticeHover"]?["inputLifetime"] == "held")
 
         bus.publish(MascotInput(
             stage: .raw,
@@ -633,7 +537,7 @@ struct MaskoCoreSystemAppTests {
             source: "environment"
         ))
 
-        #expect(latest["action::noticeHover"]?.boolValue == false)
+        #expect(resolved.latest["action::noticeHover"]?.boolValue == false)
     }
 
     @Test("pickup raw input plays one haptic by default")

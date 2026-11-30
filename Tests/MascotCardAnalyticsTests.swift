@@ -123,31 +123,6 @@ final class MascotCardAnalyticsTests: XCTestCase {
 
         XCTAssertEqual(sent, 0)
     }
-
-    // MARK: Helpers
-
-    private func makeRequestMessage(title: String) -> NotificationMessage {
-        NotificationMessage(
-            id: UUID(),
-            kind: .request,
-            category: .permissionRequest,
-            priority: .high,
-            source: .codex,
-            sourceId: "codex",
-            title: title,
-            body: nil,
-            createdAt: Date(),
-            isRead: false,
-            readAt: nil,
-            resolution: .pending,
-            resolvedAt: nil,
-            snoozedUntil: nil,
-            archivedAt: nil,
-            isActive: true,
-            payloadType: PayloadType.claudePermission,
-            payload: nil
-        )
-    }
 }
 
 /// A hotkey router over a real notification store, with the permission

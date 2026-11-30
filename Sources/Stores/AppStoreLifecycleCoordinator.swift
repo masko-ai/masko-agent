@@ -3,7 +3,6 @@ import Foundation
 
 @MainActor
 final class AppStoreLifecycleCoordinator {
-    private let authNotificationCenter: NotificationCenter
     private let workspaceNotificationCenter: NotificationCenter
     private let appNotificationCenter: NotificationCenter
     private let now: () -> Date
@@ -11,12 +10,10 @@ final class AppStoreLifecycleCoordinator {
     private var lastForegroundReconcileDate: Date = .distantPast
 
     init(
-        authNotificationCenter: NotificationCenter = .default,
         workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         appNotificationCenter: NotificationCenter = .default,
         now: @escaping () -> Date = Date.init
     ) {
-        self.authNotificationCenter = authNotificationCenter
         self.workspaceNotificationCenter = workspaceNotificationCenter
         self.appNotificationCenter = appNotificationCenter
         self.now = now

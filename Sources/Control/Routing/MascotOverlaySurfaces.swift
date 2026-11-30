@@ -1,9 +1,5 @@
 import Foundation
 
-struct MascotRuntimeEventTrigger {
-    let name: String
-}
-
 struct MascotOverlayInputUpdate {
     let name: String
     let value: ConditionValue
@@ -54,7 +50,6 @@ struct MascotOverlayInputOptions {
 /// concrete overlay still owns panels and state-machine execution.
 @MainActor
 protocol MascotOverlayRuntimeSurface: AnyObject {
-    func handleEventTrigger(_ trigger: MascotRuntimeEventTrigger)
     func setMascotInput(
         name: String,
         value: ConditionValue,
@@ -83,23 +78,6 @@ extension MascotOverlayRuntimeSurface {
 }
 
 extension MascotOverlayRuntimeSurface {
-    func setMascotInput(
-        name: String,
-        value: ConditionValue,
-        loopExitMode: MascotBehaviorLoopExitMode,
-        routingPolicy: MascotRoutingPolicy?,
-        payload: MascotBehaviorPayload?
-    ) {
-        setMascotInput(
-            name: name,
-            value: value,
-            loopExitMode: loopExitMode,
-            routingPolicy: routingPolicy,
-            payload: payload,
-            options: MascotOverlayInputOptions()
-        )
-    }
-
     func setMascotInputs(
         _ updates: [MascotOverlayInputUpdate],
         evaluationInputName: String,

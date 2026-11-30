@@ -6,15 +6,11 @@ struct MascotOverlayPreferences {
         static let hasActivatedMascot = "hasActivatedMascot"
         static let overlayConfig = "overlay_config"
         static let sizePixels = "overlay_size"
-        static let opacity = "overlay_opacity"
         static let dialogScale = "permission_panel_scale"
         static let autoHideDelay = "auto_hide_delay"
         static let originX = "overlay_x"
         static let originY = "overlay_y"
         static let snoozeEndDate = "snooze_end_date"
-        static let showDebug = "overlay_show_debug"
-        static let showStats = "overlay_show_stats"
-        static let faceScreenCenter = "overlay_face_screen_center"
     }
 
     private let defaults: UserDefaults
@@ -121,21 +117,6 @@ struct MascotOverlayPreferences {
         }
     }
 
-
-    var opacity: Double {
-        get {
-            let saved = defaults.double(forKey: Keys.opacity)
-            return saved > 0 ? saved : 1
-        }
-        nonmutating set {
-            defaults.set(newValue, forKey: Keys.opacity)
-        }
-    }
-
-    var storedOpacity: Double {
-        defaults.double(forKey: Keys.opacity)
-    }
-
     var dialogScale: Double {
         get {
             let saved = defaults.double(forKey: Keys.dialogScale)
@@ -187,37 +168,6 @@ struct MascotOverlayPreferences {
             } else {
                 defaults.removeObject(forKey: Keys.snoozeEndDate)
             }
-        }
-    }
-
-    var isDebugVisible: Bool {
-        get {
-            defaults.bool(forKey: Keys.showDebug)
-        }
-        nonmutating set {
-            defaults.set(newValue, forKey: Keys.showDebug)
-        }
-    }
-
-    var isStatsVisible: Bool {
-        get {
-            defaults.object(forKey: Keys.showStats) != nil
-                ? defaults.bool(forKey: Keys.showStats)
-                : true
-        }
-        nonmutating set {
-            defaults.set(newValue, forKey: Keys.showStats)
-        }
-    }
-
-    var isFaceScreenCenterEnabled: Bool {
-        get {
-            defaults.object(forKey: Keys.faceScreenCenter) != nil
-                ? defaults.bool(forKey: Keys.faceScreenCenter)
-                : true
-        }
-        nonmutating set {
-            defaults.set(newValue, forKey: Keys.faceScreenCenter)
         }
     }
 }

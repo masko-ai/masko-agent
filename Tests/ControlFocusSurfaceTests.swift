@@ -5,7 +5,7 @@ import XCTest
 final class ControlFocusSurfaceTests: XCTestCase {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
-    private var sessions: FocusSessionReader!
+    private var sessions: FakeSessionReader!
     private var terminalFocusCalls: [TerminalFocusCall] = []
     private var sessionFocusCalls: [String] = []
     private var codexBridgeTargets: [TerminalFocusTarget] = []
@@ -17,7 +17,7 @@ final class ControlFocusSurfaceTests: XCTestCase {
     override func setUp() async throws {
         sandbox = TestSandbox()
         notifications = NotificationStore(storageDirectory: sandbox.directory)
-        sessions = FocusSessionReader()
+        sessions = FakeSessionReader()
         terminalFocusCalls = []
         sessionFocusCalls = []
         codexBridgeTargets = []
@@ -297,27 +297,6 @@ final class ControlFocusSurfaceTests: XCTestCase {
     }
 }
 
-@MainActor
-private final class FocusSessionReader: ControlSessionReading {
-    var sessions: [AgentSession] = []
-
-    var activeSessions: [AgentSession] {
-        sessions.filter { $0.status == .active }
-    }
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
-    }
-}
-
 /// Records `desktop_jumped_to_agent` and fails on any other event.
 private final class JumpRecorder {
     private var jumps: [[String: Any]] = []
@@ -367,7 +346,6 @@ private final class FocusNativePromptTransport: ResponseTransport, NativePromptR
     nonisolated func sendDecision(_ decision: PermissionDecision) {}
     nonisolated func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {}
     nonisolated func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {}
-    nonisolated func sendChoice(label: String?, text: String?) {}
 
     nonisolated func cancel() {
         Task { @MainActor in self.cancelCount += 1 }

@@ -4,8 +4,7 @@ import Foundation
 struct NotificationControlComposition {
     let notificationChannel: NotificationChannel
     let interactionActionRouter: InteractionActionRouter
-    let interactionReader: any ControlInteractionReading
-    let interactionLifecycle: InteractionLifecycleChannel
+    let interactionReader: NotificationStore
     let interactionSurface: ControlInteractionSurface
     let mascotSpeechSurface: MascotSpeechSurface
     let agentStatsChannel: AgentStatsDisplayChannel
@@ -13,10 +12,6 @@ struct NotificationControlComposition {
     let interactionCoordinator: ControlInteractionCoordinator
     let sessionSurface: ControlSessionSurface
     let terminalFocusChannel: TerminalFocusChannel
-
-    var activeSessionCount: Int {
-        sessionSurface.activeSessionCount
-    }
 
     private let agentStatsSourceFilter = AgentStatsSourceFilter()
 
@@ -56,7 +51,6 @@ struct NotificationControlComposition {
         self.notificationChannel = notificationChannel
         self.interactionActionRouter = interactionActionRouter
         self.interactionReader = notificationStore
-        self.interactionLifecycle = ports.interactionLifecycle
         self.interactionSurface = interactionSurface
         self.mascotSpeechSurface = mascotSpeechSurface
         self.agentStatsChannel = agentStatsDisplayChannel

@@ -18,16 +18,13 @@ protocol MascotOverlayModeLifecycleHost: AnyObject {
 final class MascotOverlayModeLifecycleCoordinator {
     private weak var host: (any MascotOverlayModeLifecycleHost)?
     private let preferences: MascotOverlayPreferences
-    private let now: () -> Date
 
     init(
         host: any MascotOverlayModeLifecycleHost,
-        preferences: MascotOverlayPreferences = MascotOverlayPreferences(),
-        now: @escaping () -> Date = Date.init
+        preferences: MascotOverlayPreferences = MascotOverlayPreferences()
     ) {
         self.host = host
         self.preferences = preferences
-        self.now = now
     }
 
     func enableOverlay() {

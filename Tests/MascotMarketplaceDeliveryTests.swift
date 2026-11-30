@@ -566,9 +566,7 @@ final class MascotMarketplaceDeliveryTests: XCTestCase {
             initialNode: initialNode,
             autoPlay: true,
             nodes: [MaskoAnimationNode(id: initialNode, name: initialNode.capitalized, transparentThumbnailUrl: nil)],
-            edges: [],
-            inputs: nil,
-            physics: nil
+            edges: []
         )
     }
 

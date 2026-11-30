@@ -6,8 +6,8 @@ id `com.masko.agent`, data in `~/.masko-agent` and `masko-agent` folders,
 port 46832 and up, `MASKO_AGENT_*` variables. `Sources/Utilities/AppIdentity.swift`
 lists them.
 
-- Use `work-desktop` (in `skills/`) for architecture, plugins, fixtures, tests,
-  and runtime behavior.
+- Read `README.md` for the project structure, the connected agents and the
+  local MCP, and `docs/` for implementation notes.
 - Releases run with `scripts/release.sh` (never Masko for Mac's release
   targets in masko-core).
 - Keep web application changes in `masko-core`.

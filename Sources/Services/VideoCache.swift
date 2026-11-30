@@ -114,94 +114,6 @@ final class VideoCache: Sendable {
         return remoteURL
     }
 
-    func prepareForPlayback(
-        _ url: URL,
-        operationID: String = UUID().uuidString,
-        progress: @escaping @Sendable (VideoPreparationProgress) -> Void = { _ in }
-    ) async -> PreparedVideo? {
-        let key = Self.cacheKey(for: url)
-        Self.logCacheEvent(
-            "cache_check_started",
-            key: key,
-            operationID: operationID,
-            priority: .foreground
-        )
-        if let cachedURL = await validatedCachedURL(for: url) {
-            let duration = await Self.videoDurationSeconds(cachedURL)
-            progress(.ready(cacheHit: true))
-            Self.logCacheEvent(
-                "playback_ready",
-                key: key,
-                operationID: operationID,
-                priority: .foreground,
-                details: [
-                    "cache_hit": .bool(true),
-                    "duration_seconds": Self.timelineDuration(duration)
-                ]
-            )
-            return PreparedVideo(
-                localURL: cachedURL,
-                durationSeconds: duration,
-                cacheHit: true
-            )
-        }
-        Self.logCacheEvent(
-            "cache_miss",
-            key: key,
-            operationID: operationID,
-            priority: .foreground
-        )
-
-        let outcome = await coordinatedDownload(
-            url,
-            priority: .foreground,
-            operationID: operationID,
-            progress: progress
-        )
-        let localURL: URL
-        let cacheHit: Bool
-        switch outcome {
-        case .cached(let url):
-            localURL = url
-            cacheHit = true
-        case .downloaded(let url):
-            localURL = url
-            cacheHit = false
-        case .expiredCredentials, .retryableFailure, .failed:
-            progress(.failed)
-            return nil
-        case .cancelled:
-            return nil
-        }
-
-        await validatedCacheKeys.insert(key)
-        progress(.preparingPlayback)
-        Self.logCacheEvent(
-            "playback_preparing",
-            key: key,
-            operationID: operationID,
-            priority: .foreground,
-            details: ["cache_hit": .bool(cacheHit)]
-        )
-        let duration = await Self.videoDurationSeconds(localURL)
-        progress(.ready(cacheHit: cacheHit))
-        Self.logCacheEvent(
-            "playback_ready",
-            key: key,
-            operationID: operationID,
-            priority: .foreground,
-            details: [
-                "cache_hit": .bool(cacheHit),
-                "duration_seconds": Self.timelineDuration(duration)
-            ]
-        )
-        return PreparedVideo(
-            localURL: localURL,
-            durationSeconds: duration,
-            cacheHit: cacheHit
-        )
-    }
-
     // MARK: - Tiered preload + credential refresh
 
     /// Download HEVC videos from config in priority order (P0, P1, P2 stay
@@ -266,7 +178,6 @@ final class VideoCache: Sendable {
 
     func preloadInitialLoop(
         in config: MaskoAnimationConfig,
-        onForbiddenRefresh: (() async -> MaskoAnimationConfig?)? = nil,
         progress: @escaping @Sendable (VideoPreparationProgress) -> Void = { _ in }
     ) async -> InitialLoopPreloadResult {
         guard let edge = config.canonicalInitialLoopEdge,
@@ -286,23 +197,7 @@ final class VideoCache: Sendable {
             progress: progress
         )
         if result.hasExpiredCredentials {
-            guard let refreshedConfig = await onForbiddenRefresh?(),
-                  let freshEdge = refreshedConfig.canonicalInitialLoopEdge,
-                  let freshHevc = freshEdge.videos.hevc,
-                  let freshURL = URL(string: freshHevc) else {
-                return .forbidden
-            }
-
-            let retry = await downloadAndDetectExpiredCredentials(
-                urls: [freshURL],
-                priority: .foreground,
-                progress: progress
-            )
-            if retry.hasExpiredCredentials {
-                return .forbidden
-            }
-            guard await validatedCachedURL(for: freshURL) != nil else { return .failed }
-            return .downloaded
+            return .forbidden
         }
 
         guard await validatedCachedURL(for: url) != nil else { return .failed }
@@ -928,11 +823,6 @@ final class VideoCache: Sendable {
         Int(clamping: value)
     }
 
-    private static func timelineDuration(_ value: Double?) -> MaskoTimelineValue {
-        guard let value else { return .null }
-        return .double(value)
-    }
-
     private static func errorDetails(_ error: Error, attempt: Int) -> [String: MaskoTimelineValue] {
         let error = error as NSError
         return [
@@ -963,8 +853,6 @@ final class VideoCache: Sendable {
         /// Files that could not be fetched now; a later pass tries again.
         var failed: [MascotMediaFile] = []
         var cancelled = false
-
-        var isComplete: Bool { expired.isEmpty && failed.isEmpty && !cancelled }
     }
 
     /// Downloads the files not on this Mac yet, three at a time with the
@@ -1089,17 +977,6 @@ final class VideoCache: Sendable {
             }
         }
         return false
-    }
-
-    private static func videoDurationSeconds(_ url: URL) async -> Double? {
-        let asset = AVURLAsset(url: url)
-        guard let duration = try? await asset.load(.duration),
-              duration.isValid,
-              duration.seconds.isFinite,
-              duration.seconds > 0 else {
-            return nil
-        }
-        return duration.seconds
     }
 
     /// GCS V2 signed URLs return HTTP 400 with an `ExpiredToken` XML payload;

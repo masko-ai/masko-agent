@@ -55,7 +55,6 @@ private final class AgentInteractionNoOpTransport: @preconcurrency ResponseTrans
     func sendDecision(_ decision: PermissionDecision) {}
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {}
     func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {}
-    func sendChoice(label: String?, text: String?) {}
     func cancel() {}
     func onRemoteClose(_ handler: @escaping () -> Void) {}
 }

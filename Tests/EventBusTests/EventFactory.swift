@@ -6,24 +6,6 @@ import Foundation
 /// spell out the shape of a test event.
 enum EventFactory {
 
-    static func makeNotification(
-        sourceId: String = "test",
-        title: String = "Test notification",
-        body: String = "Something happened",
-        notificationType: String = "idle_prompt",
-        sessionId: String = "session-1"
-    ) -> AgentEvent {
-        AgentEvent(
-            hookEventName: "Notification",
-            sessionId: sessionId,
-            cwd: "/tmp/test",
-            message: body,
-            title: title,
-            notificationType: notificationType,
-            source: sourceId
-        )
-    }
-
     /// Build a permission event. Every field has a default, and the
     /// defaults include a UUID so each call produces a unique event
     /// — this keeps tests isolated from the on-disk dedup cache in
@@ -87,20 +69,6 @@ enum EventFactory {
         )
     }
 
-    static func makeStop(
-        sourceId: String = "claude-code",
-        sessionId: String = "session-1",
-        lastMessage: String = "Done"
-    ) -> AgentEvent {
-        AgentEvent(
-            hookEventName: "Stop",
-            sessionId: sessionId,
-            cwd: "/tmp/test",
-            source: sourceId,
-            lastAssistantMessage: lastMessage
-        )
-    }
-
     static func makeSessionStart(
         sourceId: String = "claude-code",
         sessionId: String = "session-1"
@@ -109,47 +77,6 @@ enum EventFactory {
             hookEventName: "SessionStart",
             sessionId: sessionId,
             cwd: "/tmp/test",
-            source: sourceId
-        )
-    }
-
-    static func makeSessionEnd(
-        sourceId: String = "claude-code",
-        sessionId: String = "session-1"
-    ) -> AgentEvent {
-        AgentEvent(
-            hookEventName: "SessionEnd",
-            sessionId: sessionId,
-            cwd: "/tmp/test",
-            source: sourceId
-        )
-    }
-
-    static func makeTaskCompleted(
-        sourceId: String = "claude-code",
-        subject: String = "Build shipped",
-        sessionId: String = "session-1"
-    ) -> AgentEvent {
-        AgentEvent(
-            hookEventName: "TaskCompleted",
-            sessionId: sessionId,
-            cwd: "/tmp/test",
-            source: sourceId,
-            taskSubject: subject
-        )
-    }
-
-    static func makeElicitation(
-        sourceId: String = "claude-code",
-        message: String = "Please confirm",
-        sessionId: String = "session-1"
-    ) -> AgentEvent {
-        AgentEvent(
-            hookEventName: "Notification",
-            sessionId: sessionId,
-            cwd: "/tmp/test",
-            message: message,
-            notificationType: "elicitation_dialog",
             source: sourceId
         )
     }

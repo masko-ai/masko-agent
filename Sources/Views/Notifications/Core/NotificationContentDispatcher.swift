@@ -18,9 +18,6 @@ struct NotificationContentDispatcher: View {
         case .plain(let payload):
             PlainRenderer(payload: payload)
 
-        case .card(let payload):
-            CardRenderer(payload: payload)
-
         case .request(let payload):
             if let requestContent {
                 RequestContentView(

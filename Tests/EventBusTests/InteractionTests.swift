@@ -51,7 +51,7 @@ final class InteractionTests: XCTestCase {
         // Match on either the permission payload's eventId or, for
         // elicitation events, the payload's sessionId.
         for _ in 0..<500 {
-            if let msg = self.matchPending(for: event) {
+            if let msg = self.notifications.pendingMessage(for: event) {
                 return (task, msg.id)
             }
             try? await Task.sleep(nanoseconds: 1_000_000)
@@ -59,19 +59,6 @@ final class InteractionTests: XCTestCase {
         task.cancel()
         XCTFail("Interaction never landed in pending - likely dedup dropped the event")
         return nil
-    }
-
-    private func matchPending(for event: AgentEvent) -> NotificationMessage? {
-        notifications.pending.first { msg in
-            if let id = msg.decode(ClaudePermissionPayload.self)?.eventId, id == event.id {
-                return true
-            }
-            if let sid = msg.decode(ClaudeElicitationPayload.self)?.sessionId,
-               sid == event.sessionId {
-                return true
-            }
-            return false
-        }
     }
 
     // MARK: - 1. Allow path

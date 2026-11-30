@@ -52,18 +52,6 @@ enum LocalStorage {
         return dir
     }
 
-    /// Every account folder under `root`: the directories named by a user id.
-    static func accountFolders(in root: URL, fileManager: FileManager = .default) -> [URL] {
-        (try? fileManager.contentsOfDirectory(
-            at: root,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ))?.filter { url in
-            UUID(uuidString: url.lastPathComponent) != nil
-                && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        } ?? []
-    }
-
     /// Files that should live under `{userId}/` once a user is signed in.
     /// Anything not listed here stays at the root (machine-scoped).
     static let userScopedFilenames: [String] = [

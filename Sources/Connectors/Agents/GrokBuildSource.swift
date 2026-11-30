@@ -1,13 +1,31 @@
 import Foundation
 import Network
 
-final class GrokACPQuestionTransport: SourceClosableTransport {
+/// What the three Grok ACP transports share: one reply the bridge can close.
+private protocol GrokACPReplyingTransport: SourceClosableTransport {
+    var reply: ReplyOnce { get }
+}
+
+extension GrokACPReplyingTransport {
+    var isAlive: Bool { reply.isAlive }
+
+    func onRemoteClose(_ handler: @escaping () -> Void) {
+        reply.onRemoteClose(handler)
+    }
+
+    /// The bridge saw the request end (answered in Grok, or replaced).
+    func closeFromSource() {
+        reply.closeFromRemote()
+    }
+}
+
+final class GrokACPQuestionTransport: GrokACPReplyingTransport {
     let capabilities: Set<ResponseCapability> = [.textInput, .updatedInput]
 
     private let bridge: GrokACPBridge
     private let requestID: GrokACPRequestID
     private let questions: [[String: Any]]
-    private let reply = ReplyOnce()
+    fileprivate let reply = ReplyOnce()
 
     init(
         bridge: GrokACPBridge,
@@ -18,8 +36,6 @@ final class GrokACPQuestionTransport: SourceClosableTransport {
         self.requestID = requestID
         self.questions = questions
     }
-
-    var isAlive: Bool { reply.isAlive }
 
     func sendDecision(_ decision: PermissionDecision) {
         if decision == .deny {
@@ -83,24 +99,15 @@ final class GrokACPQuestionTransport: SourceClosableTransport {
             )
         }
     }
-
-    func onRemoteClose(_ handler: @escaping () -> Void) {
-        reply.onRemoteClose(handler)
-    }
-
-    /// The bridge saw the request end (answered in Grok, or replaced).
-    func closeFromSource() {
-        reply.closeFromRemote()
-    }
 }
 
-final class GrokACPPermissionTransport: SourceClosableTransport {
+final class GrokACPPermissionTransport: GrokACPReplyingTransport {
     let capabilities: Set<ResponseCapability> = [.permissionResponse, .updatedPermissions]
 
     private let bridge: GrokACPBridge
     private let requestID: GrokACPRequestID
     private let options: [[String: Any]]
-    private let reply = ReplyOnce()
+    fileprivate let reply = ReplyOnce()
 
     init(
         bridge: GrokACPBridge,
@@ -111,8 +118,6 @@ final class GrokACPPermissionTransport: SourceClosableTransport {
         self.requestID = requestID
         self.options = options
     }
-
-    var isAlive: Bool { reply.isAlive }
 
     func sendDecision(_ decision: PermissionDecision) {
         resolve(with: Self.result(options: options, decision: decision))
@@ -128,15 +133,6 @@ final class GrokACPPermissionTransport: SourceClosableTransport {
 
     func cancel() {
         resolve(with: ["outcome": ["outcome": "cancelled"]])
-    }
-
-    func onRemoteClose(_ handler: @escaping () -> Void) {
-        reply.onRemoteClose(handler)
-    }
-
-    /// The bridge saw the request end (answered in Grok, or replaced).
-    func closeFromSource() {
-        reply.closeFromRemote()
     }
 
     static func result(
@@ -180,19 +176,17 @@ final class GrokACPPermissionTransport: SourceClosableTransport {
     }
 }
 
-final class GrokACPPlanTransport: SourceClosableTransport {
+final class GrokACPPlanTransport: GrokACPReplyingTransport {
     let capabilities: Set<ResponseCapability> = [.permissionResponse, .updatedInput]
 
     private let bridge: GrokACPBridge
     private let requestID: GrokACPRequestID
-    private let reply = ReplyOnce()
+    fileprivate let reply = ReplyOnce()
 
     init(bridge: GrokACPBridge, requestID: GrokACPRequestID) {
         self.bridge = bridge
         self.requestID = requestID
     }
-
-    var isAlive: Bool { reply.isAlive }
 
     func sendDecision(_ decision: PermissionDecision) {
         resolve(with: Self.result(decision: decision))
@@ -210,15 +204,6 @@ final class GrokACPPlanTransport: SourceClosableTransport {
 
     func cancel() {
         resolve(with: ["outcome": "abandoned"])
-    }
-
-    func onRemoteClose(_ handler: @escaping () -> Void) {
-        reply.onRemoteClose(handler)
-    }
-
-    /// The bridge saw the request end (answered in Grok, or replaced).
-    func closeFromSource() {
-        reply.closeFromRemote()
     }
 
     static func result(

@@ -7,7 +7,7 @@ final class OverlayManagerStartupTests: XCTestCase {
         let other = SavedMascot(
             id: UUID(),
             name: "Other",
-            config: makeConfig(name: "Other"),
+            config: MascotFixtures.idleOnly(name: "Other"),
             addedAt: Date(),
             templateSlug: "other",
             listingId: "listing-other"
@@ -15,7 +15,7 @@ final class OverlayManagerStartupTests: XCTestCase {
         let ko = SavedMascot(
             id: UUID(),
             name: "Ko",
-            config: makeConfig(name: "Ko"),
+            config: MascotFixtures.idleOnly(name: "Ko"),
             addedAt: Date(),
             templateSlug: "ko",
             listingId: KoMascotIdentity.productionListingId
@@ -31,7 +31,7 @@ final class OverlayManagerStartupTests: XCTestCase {
         let first = SavedMascot(
             id: UUID(),
             name: "First",
-            config: makeConfig(name: "First"),
+            config: MascotFixtures.idleOnly(name: "First"),
             addedAt: Date(),
             templateSlug: "first",
             listingId: "listing-first"
@@ -39,7 +39,7 @@ final class OverlayManagerStartupTests: XCTestCase {
         let second = SavedMascot(
             id: UUID(),
             name: "Second",
-            config: makeConfig(name: "Second"),
+            config: MascotFixtures.idleOnly(name: "Second"),
             addedAt: Date(),
             templateSlug: "second",
             listingId: "listing-second"
@@ -55,7 +55,7 @@ final class OverlayManagerStartupTests: XCTestCase {
         let legacyLocal = SavedMascot(
             id: UUID(),
             name: "Legacy Local",
-            config: makeConfig(name: "Legacy Local"),
+            config: MascotFixtures.idleOnly(name: "Legacy Local"),
             addedAt: Date(),
             templateSlug: "legacy-local",
             listingId: nil
@@ -64,35 +64,5 @@ final class OverlayManagerStartupTests: XCTestCase {
         let chosen = OverlayManager.startupMascotConfig(from: [legacyLocal])
 
         XCTAssertNil(chosen)
-    }
-
-    private func makeConfig(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1.0",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [
-                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-            ],
-            edges: [
-                MaskoAnimationEdge(
-                    id: "idle-loop",
-                    source: "idle",
-                    target: "idle",
-                    isLoop: true,
-                    duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
-                ),
-            ],
-            inputs: nil,
-            physics: nil
-        )
     }
 }

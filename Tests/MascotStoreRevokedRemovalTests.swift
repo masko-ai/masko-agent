@@ -15,8 +15,8 @@ final class MascotStoreRevokedRemovalTests: XCTestCase {
 
     func testRemovesRevokedMarketplaceMascotAndPersists() throws {
         LocalStorage.save([
-            savedMascot(name: "Mittens", slug: "mittens", listingId: "listing-mittens"),
-            savedMascot(name: "Ko", slug: "ko", listingId: "listing-ko")
+            MascotFixtures.savedMascot(name: "Mittens", slug: "mittens", listingId: "listing-mittens"),
+            MascotFixtures.savedMascot(name: "Ko", slug: "ko", listingId: "listing-ko")
         ], to: "mascots.json")
         let store = MascotStore()
         let revoked = try XCTUnwrap(store.mascots.first(where: { $0.templateSlug == "mittens" }))
@@ -30,8 +30,8 @@ final class MascotStoreRevokedRemovalTests: XCTestCase {
 
     func testIgnoresNonMarketplaceMascots() throws {
         LocalStorage.save([
-            savedMascot(name: "Dev Canvas", slug: "dev:canvas-test", listingId: nil),
-            savedMascot(name: "Ko", slug: "ko", listingId: "listing-ko")
+            MascotFixtures.savedMascot(name: "Dev Canvas", slug: "dev:canvas-test", listingId: nil),
+            MascotFixtures.savedMascot(name: "Ko", slug: "ko", listingId: "listing-ko")
         ], to: "mascots.json")
         let store = MascotStore()
         let dev = try XCTUnwrap(store.mascots.first(where: { $0.templateSlug == "dev:canvas-test" }))
@@ -46,7 +46,7 @@ final class MascotStoreRevokedRemovalTests: XCTestCase {
 
     func testIgnoresUnknownMascotId() {
         LocalStorage.save([
-            savedMascot(name: "Ko", slug: "ko", listingId: "listing-ko")
+            MascotFixtures.savedMascot(name: "Ko", slug: "ko", listingId: "listing-ko")
         ], to: "mascots.json")
         let store = MascotStore()
 
@@ -59,37 +59,6 @@ final class MascotStoreRevokedRemovalTests: XCTestCase {
         UserDefaults.app.removeObject(forKey: "auth_user_id")
         try? FileManager.default.removeItem(
             at: LocalStorage.appSupportDir.appendingPathComponent("mascots.json")
-        )
-    }
-
-    private func savedMascot(
-        name: String,
-        slug: String?,
-        listingId: String? = nil
-    ) -> SavedMascot {
-        SavedMascot(
-            id: UUID(),
-            name: name,
-            config: config(name: name),
-            addedAt: Date(),
-            templateSlug: slug,
-            listingId: listingId,
-            mascotVersion: listingId == nil ? nil : 7,
-            marketplaceReleaseContentHash: listingId == nil ? nil : "hash",
-            previewVideoUrl: listingId == nil ? nil : "https://example.com/preview.mp4"
-        )
-    }
-
-    private func config(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil)],
-            edges: [],
-            inputs: nil,
-            physics: nil
         )
     }
 }

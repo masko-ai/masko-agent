@@ -42,7 +42,7 @@ final class AppStoreInstallRouteCoordinatorTests: XCTestCase {
             DevMascotInstallRequest(
                 slug: "watermelon-axolotl-dev",
                 activate: nil,
-                config: makeConfig(name: "Watermelon Axolotl")
+                config: MascotFixtures.idleOnly(name: "Watermelon Axolotl")
             )
         )
         await drainMainActor()
@@ -73,41 +73,5 @@ final class AppStoreInstallRouteCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(removeRequests.map(\.slug), ["watermelon-axolotl-dev"])
         XCTAssertTrue(usedIds.isEmpty)
-    }
-
-    private func makeConfig(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1.0",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [
-                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-            ],
-            edges: [
-                MaskoAnimationEdge(
-                    id: "idle-loop",
-                    source: "idle",
-                    target: "idle",
-                    isLoop: true,
-                    duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
-                ),
-            ],
-            inputs: nil,
-            physics: nil
-        )
-    }
-
-    private func drainMainActor() async {
-        await Task.yield()
-        try? await Task.sleep(nanoseconds: 20_000_000)
-        await Task.yield()
     }
 }

@@ -408,7 +408,7 @@ struct HermesEventRequest: Codable {
 
         // Hermes tool results can be a plain string, which the flexible decode
         // wraps as {output: ...} instead of failing the whole event.
-        self.toolResponse = Self.decodeFlexibleObject(
+        self.toolResponse = AgentEvent.decodeFlexibleObject(
             from: container,
             forKey: .toolResponse,
             scalarKey: "output"
@@ -455,20 +455,6 @@ struct HermesEventRequest: Codable {
             ?? payload?.int("cache_read_input_tokens")
         self.sessionTitle = try? container.decodeIfPresent(String.self, forKey: .sessionTitle)
         self.payload = payload
-    }
-
-    private static func decodeFlexibleObject(
-        from container: KeyedDecodingContainer<CodingKeys>,
-        forKey key: CodingKeys,
-        scalarKey: String
-    ) -> [String: AnyCodable]? {
-        if let object = try? container.decodeIfPresent([String: AnyCodable].self, forKey: key) {
-            return object
-        }
-        if let scalar = try? container.decodeIfPresent(AnyCodable.self, forKey: key) {
-            return [scalarKey: scalar]
-        }
-        return nil
     }
 }
 

@@ -76,6 +76,7 @@ struct AppRuntimeMascotControlTests {
             .rhythm,
             priority: 40,
             mode: .background,
+            routingPolicy: MascotRoutingPolicy(loopExitMode: .afterLoop),
             payload: MascotBehaviorPayload(motion: MascotBehaviorMotion(speed: 0.01)),
             key: "slow"
         )
@@ -83,6 +84,7 @@ struct AppRuntimeMascotControlTests {
             .rhythm,
             priority: 40,
             mode: .background,
+            routingPolicy: MascotRoutingPolicy(loopExitMode: .afterLoop),
             payload: MascotBehaviorPayload(motion: MascotBehaviorMotion(speed: 8)),
             key: "fast"
         )
@@ -150,8 +152,9 @@ struct AppRuntimeMascotControlTests {
         let firstApp = control.context(for: "first-app")
         let secondApp = control.context(for: "second-app")
 
-        _ = firstApp.action("drinkWater", priority: 60, key: "shared-key")
-        _ = secondApp.action("wave", priority: 50, key: "shared-key")
+        let sharedKey = MascotBehaviorScope.app.dedupeKey(for: "shared-key")
+        _ = firstApp.action("drinkWater", priority: 60, dedupeKey: sharedKey)
+        _ = secondApp.action("wave", priority: 50, dedupeKey: sharedKey)
 
         #expect(control.activeRequests.count == 2)
         firstApp.clearBehavior(key: "shared-key")
@@ -393,64 +396,6 @@ struct AppRuntimeMascotControlTests {
         #expect(placements.first?.1 == true)
     }
 
-    @Test("context speech routes through speech surface and linked behavior")
-    func speechRoutesThroughSurfaceAndLinkedBehavior() {
-        var inputs: [String: ConditionValue] = [:]
-        let speechSurface = MascotSpeechSurface()
-        let control = AppRuntimeMascotControl(
-            publish: { input in
-                if let value = input.value {
-                    inputs[input.name] = value
-                }
-            },
-            placeMascot: { _, _ in },
-            speechSurface: speechSurface,
-            supportsInput: { _ in true }
-        )
-
-        let speechId = control.context(for: "test-app").say(
-            "Hello from Masko",
-            priority: 70,
-            ttl: 5,
-            linkedBehavior: .attention,
-            key: "intro"
-        )
-
-        #expect(!speechId.isEmpty)
-        #expect(speechSurface.current?.text == "Hello from Masko")
-        #expect(speechSurface.current?.typing == true)
-        #expect(speechSurface.current?.linkedBehavior == .attention)
-        #expect(inputs["behavior::attention"]?.boolValue == true)
-    }
-
-    @Test("linked error speech enters the target loop immediately")
-    func linkedErrorSpeechUsesReflexTargetLoopRouting() {
-        var requestedMetadata: [[String: String]] = []
-        let speechSurface = MascotSpeechSurface()
-        let control = AppRuntimeMascotControl(
-            publish: { input in
-                if input.stage == .requested, input.name == "behavior::error" {
-                    requestedMetadata.append(input.metadata)
-                }
-            },
-            placeMascot: { _, _ in },
-            speechSurface: speechSurface,
-            supportsInput: { _ in true }
-        )
-
-        _ = control.context(for: "test-app").say(
-            "Battery is critical.",
-            priority: 94,
-            ttl: 8,
-            linkedBehavior: .error,
-            key: "battery-critical"
-        )
-
-        #expect(requestedMetadata.last?["routing.delivery"] == "reflex")
-        #expect(requestedMetadata.last?["routing.entry"] == "startTargetLoop")
-        #expect(requestedMetadata.last?["loopExitMode"] == "immediate")
-    }
-
     @Test("clear source removes app-owned behavior requests")
     func clearSourceRemovesBehaviorRequests() {
         var inputs: [String: ConditionValue] = [:]
@@ -484,13 +429,16 @@ struct AppRuntimeMascotControlTests {
             supportsInput: { _ in true }
         )
 
-        _ = control.context(for: "test-app").say(
-            "Hello from Masko",
+        speechSurface.submit(MascotSpeechRequest(
+            source: "test-app",
+            text: "Hello from Masko",
             priority: 70,
+            mode: .interrupt,
             ttl: nil,
+            typing: true,
             linkedBehavior: nil,
-            key: "intro"
-        )
+            dedupeKey: "app:intro"
+        ))
 
         #expect(speechSurface.current?.text == "Hello from Masko")
 
@@ -509,20 +457,26 @@ struct AppRuntimeMascotControlTests {
             supportsInput: { _ in true }
         )
 
-        _ = control.context(for: "app-a").say(
-            "App A",
+        speechSurface.submit(MascotSpeechRequest(
+            source: "app-a",
+            text: "App A",
             priority: 80,
+            mode: .interrupt,
             ttl: nil,
+            typing: true,
             linkedBehavior: nil,
-            key: "status"
-        )
-        _ = control.context(for: "app-b").say(
-            "App B",
+            dedupeKey: "app:status"
+        ))
+        speechSurface.submit(MascotSpeechRequest(
+            source: "app-b",
+            text: "App B",
             priority: 70,
+            mode: .interrupt,
             ttl: nil,
+            typing: true,
             linkedBehavior: nil,
-            key: "status"
-        )
+            dedupeKey: "app:status"
+        ))
 
         #expect(speechSurface.current?.text == "App A")
 
@@ -545,10 +499,24 @@ struct AppRuntimeMascotControlTests {
         )
         let mascot = control.context(for: "test-app")
 
-        _ = mascot.behavior(.waiting, priority: 64, mode: .background, key: "activity", scope: .session("s1"))
+        _ = mascot.behavior(
+            .waiting,
+            priority: 64,
+            mode: .background,
+            routingPolicy: MascotRoutingPolicy(loopExitMode: .afterLoop),
+            key: "activity",
+            scope: .session("s1")
+        )
         #expect(inputs["behavior::waiting"]?.boolValue == true)
 
-        _ = mascot.behavior(.working, priority: 60, mode: .background, key: "activity", scope: .session("s1"))
+        _ = mascot.behavior(
+            .working,
+            priority: 60,
+            mode: .background,
+            routingPolicy: MascotRoutingPolicy(loopExitMode: .afterLoop),
+            key: "activity",
+            scope: .session("s1")
+        )
         #expect(inputs["behavior::waiting"]?.boolValue == false)
         #expect(inputs["behavior::working"]?.boolValue == true)
 

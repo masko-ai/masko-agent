@@ -135,8 +135,6 @@ struct MascotMediaLoadingCard: View {
 @MainActor
 final class MascotStartingShell {
     private var panel: OverlayPanel?
-    private weak var hostedPanel: OverlayPanel?
-    private weak var scheduledHostedPanel: OverlayPanel?
     private var scheduledTask: Task<Void, Never>?
     private var activeToken: UUID?
     private var standaloneMascotOrigin: CGPoint?
@@ -157,7 +155,6 @@ final class MascotStartingShell {
             name: mascotName,
             key: initialVideoKey
         )
-        scheduledHostedPanel = reusablePanel
         activeToken = activationId
 
         scheduledTask = Task { @MainActor [weak self] in
@@ -195,12 +192,10 @@ final class MascotStartingShell {
                 reusablePanel.isMovableByWindowBackground = true
                 reusablePanel.contentView = controller.view
                 reusablePanel.contentViewController = controller
-                self.hostedPanel = reusablePanel
                 return
             }
 
             let panel = OverlayPanel(contentRect: shellRect)
-            panel.alphaValue = spec.mascotOpacity
             panel.isMovableByWindowBackground = true
             panel.contentView = controller.view
             panel.contentViewController = controller
@@ -232,8 +227,6 @@ final class MascotStartingShell {
         guard activeToken == activationId else { return }
         scheduledTask?.cancel()
         scheduledTask = nil
-        hostedPanel = nil
-        scheduledHostedPanel = nil
         panel?.close()
         panel = nil
     }
@@ -248,7 +241,6 @@ final class MascotStartingShell {
             saved: MascotOverlayConstructionSpec.SavedPreferences(
                 sidePixels: context.saved.sidePixels,
                 savedOrigin: standaloneMascotOrigin,
-                savedOpacity: context.saved.savedOpacity,
                 hasSavedOrigin: true
             ),
             screenFrame: context.screenFrame
@@ -260,8 +252,6 @@ final class MascotStartingShell {
         scheduledTask?.cancel()
         scheduledTask = nil
         activeToken = nil
-        hostedPanel = nil
-        scheduledHostedPanel = nil
         panel?.close()
         panel = nil
         standaloneMascotOrigin = nil

@@ -40,7 +40,6 @@ enum AnalyticsEvent: String {
     case radialMenuActionSelected = "desktop_radial_menu_action_selected"
     case radialMenuDismissed  = "desktop_radial_menu_dismissed"
     case overlayContextMenuOpened = "desktop_overlay_context_menu_opened"
-    case overlayContextMenuDismissed = "desktop_overlay_context_menu_dismissed"
     case overlayContextActionClicked = "desktop_overlay_context_action_clicked"
     case sessionSwitcherConfirmed = "desktop_session_switcher_confirmed"
     case appLifecycleChanged  = "desktop_app_lifecycle_changed"

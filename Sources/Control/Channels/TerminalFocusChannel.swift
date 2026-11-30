@@ -124,7 +124,4 @@ final class TerminalFocusChannel {
 final class EmptyControlSessionReader: ControlSessionReading {
     var sessions: [AgentSession] { [] }
     var activeSessions: [AgentSession] { [] }
-    var runningSessions: [AgentSession] { [] }
-    var totalActiveSubagents: Int { 0 }
-    var totalCompactCount: Int { 0 }
 }

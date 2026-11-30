@@ -18,8 +18,7 @@ final class MascotOverlayModeLifecycleCoordinatorTests: XCTestCase {
         host = MascotModeLifecycleHostSpy()
         coordinator = MascotOverlayModeLifecycleCoordinator(
             host: host,
-            preferences: preferences,
-            now: { self.now }
+            preferences: preferences
         )
     }
 
@@ -112,37 +111,7 @@ final class MascotOverlayModeLifecycleCoordinatorTests: XCTestCase {
     }
 
     private func encodedConfig(name: String) throws -> Data {
-        try JSONEncoder().encode(makeConfig(name: name))
-    }
-
-    private func makeConfig(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1.0",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [
-                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-            ],
-            edges: [
-                MaskoAnimationEdge(
-                    id: "idle-loop",
-                    source: "idle",
-                    target: "idle",
-                    isLoop: true,
-                    duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
-                ),
-            ],
-            inputs: nil,
-            physics: nil
-        )
+        try JSONEncoder().encode(MascotFixtures.idleOnly(name: name))
     }
 }
 

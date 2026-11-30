@@ -8,29 +8,8 @@ enum VideoPreparationProgress: Equatable, Sendable {
     case queued
     case downloading(receivedBytes: Int64, expectedBytes: Int64?)
     case validating
-    case preparingPlayback
     case ready(cacheHit: Bool)
     case failed
-
-    var isActive: Bool {
-        switch self {
-        case .checkingCache, .queued, .downloading, .validating, .preparingPlayback:
-            return true
-        case .ready, .failed:
-            return false
-        }
-    }
-
-    /// Whether the requested graph media is known to require preparation and
-    /// should replace the previous animation with the centered loading card.
-    var shouldReplaceCurrentMedia: Bool {
-        switch self {
-        case .queued, .downloading, .validating, .preparingPlayback:
-            return true
-        case .checkingCache, .ready, .failed:
-            return false
-        }
-    }
 
     var fractionCompleted: Double? {
         guard case let .downloading(receivedBytes, expectedBytes) = self,
@@ -51,8 +30,6 @@ enum VideoPreparationProgress: Equatable, Sendable {
             return "downloading"
         case .validating:
             return "validating"
-        case .preparingPlayback:
-            return "preparing_playback"
         case .ready(let cacheHit):
             return cacheHit ? "ready_cache_hit" : "ready_downloaded"
         case .failed:
@@ -328,12 +305,6 @@ enum MascotMediaLoaderTimeline {
     }
 }
 
-struct PreparedVideo: Equatable, Sendable {
-    let localURL: URL
-    let durationSeconds: Double?
-    let cacheHit: Bool
-}
-
 extension VideoDownloadPriority {
     var timelineName: String {
         switch self {
@@ -380,7 +351,7 @@ final class VideoPreparationActivityCenter {
         guard activationId == id, activationKey == key else { return }
         activationProgress = progress
         switch progress {
-        case .queued, .downloading, .validating, .preparingPlayback, .ready(cacheHit: false):
+        case .queued, .downloading, .validating, .ready(cacheHit: false):
             activationRequiredDownload = true
         case .checkingCache, .ready(cacheHit: true), .failed:
             break

@@ -65,15 +65,10 @@ final class ConnectionDoctorReportPayloadTests: XCTestCase {
                     conditions: [
                         MaskoAnimationCondition(input: "claudeCode::isWorking", value: .bool(true)),
                     ],
-                    conditionGroups: nil,
                     videos: MaskoAnimationVideos(
                         webm: "https://assets.masko.ai/idle-working.webm",
                         hevc: "https://assets.masko.ai/idle-working.mov"
-                    ),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    )
                 ),
             ],
             inputs: [
@@ -83,8 +78,7 @@ final class ConnectionDoctorReportPayloadTests: XCTestCase {
                     defaultValue: .bool(false),
                     system: true
                 ),
-            ],
-            physics: nil
+            ]
         )
         let mascot = SavedMascot(
             id: UUID(),

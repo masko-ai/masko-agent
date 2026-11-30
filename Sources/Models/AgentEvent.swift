@@ -127,27 +127,9 @@ struct AgentEvent: Identifiable, Codable {
         return .unknown
     }
 
+    /// Cursor's hook names are the ones Masko installs for it.
     private static func looksLikeCursorHookName(_ name: String) -> Bool {
-        switch name {
-        case "workspaceOpen",
-             "sessionStart",
-             "beforeSubmitPrompt",
-             "preToolUse",
-             "postToolUse",
-             "postToolUseFailure",
-             "afterShellExecution",
-             "afterMCPExecution",
-             "afterFileEdit",
-             "afterAgentResponse",
-             "subagentStart",
-             "subagentStop",
-             "preCompact",
-             "stop",
-             "sessionEnd":
-            return true
-        default:
-            return false
-        }
+        HookInstaller.cursor.events.contains(name)
     }
 
     var assistantDisplayName: String {
@@ -314,9 +296,9 @@ struct AgentEvent: Identifiable, Codable {
         self.receivedAt = Date()
     }
 
-    private static func decodeFlexibleObject(
-        from container: KeyedDecodingContainer<CodingKeys>,
-        forKey key: CodingKeys,
+    static func decodeFlexibleObject<Key: CodingKey>(
+        from container: KeyedDecodingContainer<Key>,
+        forKey key: Key,
         scalarKey: String
     ) -> [String: AnyCodable]? {
         if let object = try? container.decodeIfPresent([String: AnyCodable].self, forKey: key) {

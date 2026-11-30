@@ -42,7 +42,6 @@ final class MascotReleaseLinkTests: XCTestCase {
         guard case let .appLink(canvasId, link) = parsed else { return XCTFail("\(parsed)") }
         XCTAssertEqual(canvasId, Self.canvasId)
         XCTAssertEqual(link.absoluteString, Self.appLink)
-        XCTAssertEqual(parsed.canvasId, Self.canvasId)
     }
 
     func testAPrivateLinkWithoutAnAppKeyIsRefused() {
@@ -78,14 +77,6 @@ final class MascotReleaseLinkTests: XCTestCase {
         XCTAssertEqual(MascotReleaseLink.parse("https://masko.ai/canvas/\(Self.canvasId)"), .failure(.notADeliveryLink))
         XCTAssertEqual(MascotReleaseLink.parse("https://masko.ai/api/v1/canvases/\(Self.canvasId)/releases/r/delivery?key=masko_app_x"), .failure(.notADeliveryLink))
         XCTAssertEqual(MascotReleaseLink.parse("Ko the mascot"), .failure(.notALink))
-    }
-
-    func testTheFetchedLinksAddTheAppleTargetAndAV1ForThePlayer() throws {
-        let link = try XCTUnwrap(URL(string: Self.appLink))
-        let player = try XCTUnwrap(MascotReleaseLink.deliveryURL(appLink: link, av1: true))
-        let config = try XCTUnwrap(MascotReleaseLink.deliveryURL(appLink: link, av1: false))
-        XCTAssertEqual(player.absoluteString, Self.appLink + "&target=apple&formats=av1&include=motion,motion.timeline")
-        XCTAssertEqual(config.absoluteString, Self.appLink + "&target=apple&include=motion,motion.timeline")
     }
 
     // MARK: - Fetching and installing

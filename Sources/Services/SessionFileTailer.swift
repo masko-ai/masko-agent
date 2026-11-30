@@ -31,7 +31,6 @@ final class SessionFileTailer {
     private var trackedFiles: [String: TrackedFile] = [:]
     private var onLine: LineHandler?
 
-    var isRunning: Bool { onLine != nil }
     var trackedFileCount: Int { trackedFiles.count }
     var trackedFileURLs: Set<URL> {
         Set(trackedFiles.keys.map { URL(fileURLWithPath: $0) })

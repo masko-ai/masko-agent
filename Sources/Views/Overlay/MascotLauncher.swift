@@ -41,7 +41,6 @@ protocol MascotLaunchSurface: AnyObject {
     func context(sidePixels: Int) -> MascotOverlayConstructionContext
     func reusablePanelSet() -> MascotOverlayPanelSet?
     func prepareReplacement()
-    func reassert()
     func commit(_ runtime: MascotLaunchCommit)
     func applyPosition(_ position: CGPoint)
     /// The player runtime on the desk now, if any.

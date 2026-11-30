@@ -4,44 +4,26 @@ import XCTest
 
 @MainActor
 final class MascotPermissionPanelLifecycleCoordinatorTests: XCTestCase {
-    func testPendingChangeSchedulesRepositionOnlyForStandaloneBehavior() {
+    func testPendingChangeSchedulesRepositionAndDismissesResolvedExpandedRequestWithActiveIds() {
+        let firstId = UUID()
+        let secondId = UUID()
         let host = PermissionPanelLifecycleHostSpy()
+        host.activeRequestIds = [firstId, secondId]
         let surface = PermissionPanelLifecycleInputSurfaceSpy()
-        let scheduler = PermissionPanelLifecycleSchedulerSpy()
+        let scheduler = SchedulerSpy()
         let coordinator = MascotPermissionPanelLifecycleCoordinator(
             host: host,
             inputCoordinator: MascotPermissionInputCoordinator(surface: surface),
             scheduleActiveRequestChange: scheduler.schedule
         )
 
-        coordinator.replaceHandlers(onActiveRequestsChanged: .repositionOnly)
+        coordinator.replaceHandlers()
         surface.firePendingChanged()
 
         XCTAssertEqual(host.repositionCount, 0)
         XCTAssertEqual(host.dismissedActiveRequestIds, [])
         XCTAssertEqual(scheduler.pendingCount, 1)
 
-        scheduler.runNext()
-
-        XCTAssertEqual(host.repositionCount, 1)
-        XCTAssertEqual(host.dismissedActiveRequestIds, [])
-    }
-
-    func testPendingChangeDismissesResolvedExpandedRequestWithActiveIdsForMascotBehavior() {
-        let firstId = UUID()
-        let secondId = UUID()
-        let host = PermissionPanelLifecycleHostSpy()
-        host.activeRequestIds = [firstId, secondId]
-        let surface = PermissionPanelLifecycleInputSurfaceSpy()
-        let scheduler = PermissionPanelLifecycleSchedulerSpy()
-        let coordinator = MascotPermissionPanelLifecycleCoordinator(
-            host: host,
-            inputCoordinator: MascotPermissionInputCoordinator(surface: surface),
-            scheduleActiveRequestChange: scheduler.schedule
-        )
-
-        coordinator.replaceHandlers(onActiveRequestsChanged: .repositionAndDismissResolvedExpandedRequest)
-        surface.firePendingChanged()
         scheduler.runNext()
 
         XCTAssertEqual(host.repositionCount, 1)
@@ -58,14 +40,14 @@ final class MascotPermissionPanelLifecycleCoordinatorTests: XCTestCase {
         )
         host.permissionPanel = panel
         let surface = PermissionPanelLifecycleInputSurfaceSpy()
-        let scheduler = PermissionPanelLifecycleSchedulerSpy()
+        let scheduler = SchedulerSpy()
         let coordinator = MascotPermissionPanelLifecycleCoordinator(
             host: host,
             inputCoordinator: MascotPermissionInputCoordinator(surface: surface),
             scheduleActiveRequestChange: scheduler.schedule
         )
 
-        coordinator.replaceHandlers(onActiveRequestsChanged: .repositionOnly)
+        coordinator.replaceHandlers()
         surface.fireTextInputFocus()
 
         XCTAssertTrue(host.focusedPanels.first === panel)
@@ -74,14 +56,14 @@ final class MascotPermissionPanelLifecycleCoordinatorTests: XCTestCase {
     func testTextInputFocusSkipsWhenNoPermissionPanelIsActive() {
         let host = PermissionPanelLifecycleHostSpy()
         let surface = PermissionPanelLifecycleInputSurfaceSpy()
-        let scheduler = PermissionPanelLifecycleSchedulerSpy()
+        let scheduler = SchedulerSpy()
         let coordinator = MascotPermissionPanelLifecycleCoordinator(
             host: host,
             inputCoordinator: MascotPermissionInputCoordinator(surface: surface),
             scheduleActiveRequestChange: scheduler.schedule
         )
 
-        coordinator.replaceHandlers(onActiveRequestsChanged: .repositionOnly)
+        coordinator.replaceHandlers()
         surface.fireTextInputFocus()
 
         XCTAssertEqual(host.focusedPanels.count, 0)
@@ -145,23 +127,5 @@ private final class PermissionPanelLifecycleInputSurfaceSpy: MascotPermissionInp
     func removeLifecycleHandler(_ token: ControlInteractionLifecycleEvents.Token) {
         pendingHandlers[token] = nil
         focusHandlers[token] = nil
-    }
-}
-
-@MainActor
-private final class PermissionPanelLifecycleSchedulerSpy {
-    private var actions: [@MainActor () -> Void] = []
-
-    var pendingCount: Int {
-        actions.count
-    }
-
-    func schedule(_ action: @escaping @MainActor () -> Void) {
-        actions.append(action)
-    }
-
-    func runNext() {
-        let action = actions.removeFirst()
-        action()
     }
 }

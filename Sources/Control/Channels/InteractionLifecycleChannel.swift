@@ -1,25 +1,11 @@
 import Foundation
 
 @MainActor
-protocol InteractionLifecycleBackend: AnyObject {
-    var activeInteractionRequestCount: Int { get }
-
-    func cacheActiveInteractionPreToolUse(sessionId: String, agentId: String?, toolName: String, toolUseId: String, command: String?)
-    func recordResolvedInteractionTombstone(sessionId: String, toolUseId: String)
-    func activeInteractionIDsForSession(_ sessionId: String) -> [UUID]
-    func activeInteractionIDsForAgent(sessionId: String, agentId: String?) -> [UUID]
-    func activeInteractionSummaries() -> [(id: UUID, sessionId: String?, agentId: String?)]
-    func firstActiveInteractionID(sessionId: String, toolUseId: String) -> (id: UUID, matchedEventToolUseId: Bool)?
-    func hasActiveInteraction(sessionId: String) -> Bool
-    func cleanupStaleInteractions()
-}
-
-@MainActor
 final class InteractionLifecycleChannel {
-    private weak var backend: (any InteractionLifecycleBackend)?
+    private weak var backend: NotificationStore?
     private let resolver: InteractionResolutionChannel
 
-    init(backend: any InteractionLifecycleBackend, resolver: InteractionResolutionChannel) {
+    init(backend: NotificationStore, resolver: InteractionResolutionChannel) {
         self.backend = backend
         self.resolver = resolver
     }
@@ -32,13 +18,6 @@ final class InteractionLifecycleChannel {
             toolUseId: toolUseId,
             command: command
         )
-    }
-
-    func dismissForSession(_ sessionId: String) {
-        guard let backend else { return }
-        for id in backend.activeInteractionIDsForSession(sessionId) {
-            resolver.silentRemove(id: id)
-        }
     }
 
     func dismissForAgent(sessionId: String, agentId: String?) {

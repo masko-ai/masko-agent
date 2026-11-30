@@ -20,23 +20,6 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.player.calls, callsBefore, "a refresh tells the player nothing")
     }
 
-    func testHandleEventTriggerRefreshesAutoHideAndFiresEventTrigger() {
-        let fixture = makePlayer()
-        let autoHideUpdates = AutoHideUpdateRecorder()
-        let coordinator = makeCoordinator(
-            runtime: fixture.runtime,
-            config: makeConfig(),
-            isAnySessionWorking: false,
-            autoHideUpdates: autoHideUpdates
-        )
-
-        coordinator.handleEventTrigger(MascotRuntimeEventTrigger(name: "PermissionRequest"))
-
-        XCTAssertEqual(autoHideUpdates.values, [false])
-        XCTAssertEqual(fixture.player.calls.last, "fire agent::PermissionRequest")
-        XCTAssertFalse(fixture.player.calls.contains("set behavior::working true"))
-    }
-
     func testSetMascotInputDelegatesToThePlayer() {
         let fixture = makePlayer()
         let autoHideUpdates = AutoHideUpdateRecorder()
@@ -90,7 +73,7 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
         document.applyMacUpgrades()
         let cache = VideoCache(
             cacheDir: FileManager.default.temporaryDirectory.appendingPathComponent("runtime-control-\(UUID().uuidString)"),
-            downloader: RuntimeControlNoDownloads(),
+            downloader: OfflineVideoDownloader(),
             validateVideo: { _ in true }
         )
         let prepared = MascotPlayableDelivery(
@@ -143,13 +126,7 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
                     target: "idle",
                     isLoop: true,
                     duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
                 MaskoAnimationEdge(
                     id: "idle-alert",
@@ -160,12 +137,7 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
                     conditions: [
                         MaskoAnimationCondition(input: "agent::PermissionRequest", value: .bool(true)),
                     ],
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
                 MaskoAnimationEdge(
                     id: "idle-focus",
@@ -173,15 +145,10 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
                     target: "focus",
                     isLoop: false,
                     duration: 1.0,
-                    conditions: nil,
                     conditionGroups: [[
                         MaskoAnimationCondition(input: "behavior::attention", value: .bool(true)),
                     ]],
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
             ],
             inputs: [
@@ -197,8 +164,7 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
                     defaultValue: .bool(false),
                     system: nil
                 ),
-            ],
-            physics: nil
+            ]
         )
     }
 }
@@ -206,14 +172,4 @@ final class MascotOverlayRuntimeControlCoordinatorTests: XCTestCase {
 @MainActor
 private final class AutoHideUpdateRecorder {
     var values: [Bool] = []
-}
-
-private struct RuntimeControlNoDownloads: VideoDownloading {
-    func download(
-        from url: URL,
-        to stagingURL: URL,
-        progress: @escaping @Sendable (Int64, Int64?) -> Void
-    ) async throws -> VideoDownloadResponse {
-        throw URLError(.notConnectedToInternet)
-    }
 }

@@ -107,25 +107,6 @@ final class MascotOverlayPreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.sizePixels, OverlaySize.maximumCustomPixels)
     }
 
-    func testOpacityDefaultsToOneWhenUnsetOrInvalid() {
-        let preferences = MascotOverlayPreferences(defaults: defaults)
-
-        XCTAssertEqual(preferences.opacity, 1, accuracy: 0.001)
-
-        defaults.set(0, forKey: "overlay_opacity")
-        XCTAssertEqual(preferences.opacity, 1, accuracy: 0.001)
-    }
-
-    func testOpacityPersistsExplicitValue() {
-        let preferences = MascotOverlayPreferences(defaults: defaults)
-
-        preferences.opacity = 0.72
-
-        XCTAssertEqual(defaults.double(forKey: "overlay_opacity"), 0.72, accuracy: 0.001)
-        XCTAssertEqual(preferences.opacity, 0.72, accuracy: 0.001)
-        XCTAssertEqual(preferences.storedOpacity, 0.72, accuracy: 0.001)
-    }
-
     func testDialogScaleDefaultsToOneAndClampsPersistence() {
         let preferences = MascotOverlayPreferences(defaults: defaults)
 
@@ -186,20 +167,5 @@ final class MascotOverlayPreferencesTests: XCTestCase {
 
         XCTAssertNil(preferences.snoozeEndDate)
         XCTAssertEqual(defaults.double(forKey: "snooze_end_date"), 0, accuracy: 0.001)
-    }
-
-    func testDisplayVisibilityDefaultsAndPersistence() {
-        let preferences = MascotOverlayPreferences(defaults: defaults)
-
-        XCTAssertFalse(preferences.isDebugVisible)
-        XCTAssertTrue(preferences.isStatsVisible)
-
-        preferences.isDebugVisible = true
-        preferences.isStatsVisible = false
-
-        XCTAssertTrue(defaults.bool(forKey: "overlay_show_debug"))
-        XCTAssertFalse(defaults.bool(forKey: "overlay_show_stats"))
-        XCTAssertTrue(preferences.isDebugVisible)
-        XCTAssertFalse(preferences.isStatsVisible)
     }
 }

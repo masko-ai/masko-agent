@@ -13,14 +13,12 @@ final class MascotOverlayPanelInstallCoordinatorTests: XCTestCase {
         let panel = coordinator.install(
             controller: controller,
             spec: MascotOverlayPanelInstallCoordinator.Spec(
-                rect: NSRect(x: 10, y: 20, width: 120, height: 80),
-                opacity: 0.42
+                rect: NSRect(x: 10, y: 20, width: 120, height: 80)
             )
         )
         defer { panel.close() }
 
         XCTAssertEqual(panel.frame, NSRect(x: 10, y: 20, width: 120, height: 80))
-        XCTAssertEqual(panel.alphaValue, 0.42)
         XCTAssertTrue(panel.contentView === controller.view)
         XCTAssertTrue(panel.contentViewController === controller)
         XCTAssertEqual(controller.sizingOptions, [])

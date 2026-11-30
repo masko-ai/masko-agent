@@ -58,7 +58,6 @@ final class MascotPlayerRuntimeTests: XCTestCase {
 
         XCTAssertEqual(outcomes, [.shown])
         XCTAssertFalse(fixture.runtime.isFailedStart)
-        XCTAssertEqual(fixture.runtime.debugLastResult, "clip_failed idle-loop")
     }
 
     func testMovesAndWalkingLoopsMoveTheWindowWhenTheirClipShows() {
@@ -255,7 +254,7 @@ final class MascotPlayerRuntimeTests: XCTestCase {
     private func makeRuntime() -> Fixture {
         let cache = VideoCache(
             cacheDir: FileManager.default.temporaryDirectory.appendingPathComponent("player-runtime-\(UUID().uuidString)"),
-            downloader: NoDownloads(),
+            downloader: OfflineVideoDownloader(),
             validateVideo: { _ in true }
         )
         var document = MascotDeliveryDocument(data: Data(Self.delivery(linkVersion: "v1").utf8))!
@@ -376,15 +375,5 @@ private final class MaskRecorder {
 
     func append(_ region: MascotPanelHitTestRegion?) {
         regions.append(region)
-    }
-}
-
-private struct NoDownloads: VideoDownloading {
-    func download(
-        from url: URL,
-        to stagingURL: URL,
-        progress: @escaping @Sendable (Int64, Int64?) -> Void
-    ) async throws -> VideoDownloadResponse {
-        throw URLError(.notConnectedToInternet)
     }
 }

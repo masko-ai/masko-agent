@@ -63,14 +63,9 @@ final class MaskoCoreSystemApp: MaskoSystemApp {
         .input(MaskoCoreSystemApp.heldShakingInputName),
     ]
 
-    private var context: AppRuntimeContext?
-
-    func start(context: AppRuntimeContext) throws {
-        self.context = context
-    }
+    func start(context: AppRuntimeContext) throws {}
 
     func stop() {
-        context = nil
         hasActiveGrabBehavior = false
         isHeldShaking = false
         heldShakeEndTask?.cancel()

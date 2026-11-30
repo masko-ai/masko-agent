@@ -2,7 +2,7 @@ import Foundation
 
 extension SessionStore: ControlSessionReading {}
 
-extension NotificationStore: ControlInteractionReading, ControlInteractionExecutionReading {
+extension NotificationStore {
     var interactionRevision: Int {
         reloadGeneration &+ toastGeneration
     }
@@ -19,22 +19,6 @@ extension NotificationStore: ControlInteractionReading, ControlInteractionExecut
         pending.first?.id
     }
 
-    var activeInteractionDisplays: [ActiveInteractionDisplay] {
-        activeRequestDisplays
-    }
-
-    var orderedAskDisplays: [AskInteractionDisplay] {
-        activeAskDisplays
-    }
-
-    var orderedAskIds: [UUID] {
-        activeAskIds
-    }
-
-    var firstAskId: UUID? {
-        firstActiveAskId
-    }
-
     var orderedToastEntries: [ControlToastEntry] {
         orderedToasts.map {
             ControlToastEntry(
@@ -45,21 +29,5 @@ extension NotificationStore: ControlInteractionReading, ControlInteractionExecut
                 lifecycleIdentity: $0.lifecycleIdentity
             )
         }
-    }
-
-    var collapsedIDs: Set<UUID> {
-        collapsed
-    }
-
-    func askExecution(for id: UUID) -> AskInteractionExecution? {
-        activeAskExecution(for: id)
-    }
-
-    func activeInteractionDisplay(for id: UUID) -> ActiveInteractionDisplay? {
-        activeRequestDisplay(for: id)
-    }
-
-    func askDisplay(for id: UUID) -> AskInteractionDisplay? {
-        activeAskDisplay(for: id)
     }
 }

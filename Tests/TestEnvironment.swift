@@ -46,3 +46,30 @@ final class TestSandbox {
         try? FileManager.default.removeItem(at: directory)
     }
 }
+
+/// Lets tasks queued on the main actor run before the test asserts.
+@MainActor
+func drainMainActor() async {
+    await Task.yield()
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    await Task.yield()
+}
+
+/// Keeps scheduled actions until the test runs them one by one.
+@MainActor
+final class SchedulerSpy {
+    private var actions: [@MainActor () -> Void] = []
+
+    var pendingCount: Int {
+        actions.count
+    }
+
+    func schedule(_ action: @escaping @MainActor () -> Void) {
+        actions.append(action)
+    }
+
+    func runNext() {
+        let action = actions.removeFirst()
+        action()
+    }
+}

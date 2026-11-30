@@ -10,7 +10,6 @@ final class ControlHotkeyRouterTests: XCTestCase {
     private var sessionSwitcher: SessionSwitcherStore!
     private var focusedSessions: [String]!
     private var expandedRequestCount: Int!
-    private var expandedAskIds: [UUID]!
     private var sessionSwitcherDismissCount: Int!
     private var expandedInteractionActive: Bool!
     private var activeSessions: [AgentSession]!
@@ -26,7 +25,6 @@ final class ControlHotkeyRouterTests: XCTestCase {
         sessionSwitcher = SessionSwitcherStore()
         focusedSessions = []
         expandedRequestCount = 0
-        expandedAskIds = []
         sessionSwitcherDismissCount = 0
         expandedInteractionActive = false
         activeSessions = []
@@ -63,7 +61,6 @@ final class ControlHotkeyRouterTests: XCTestCase {
             focusSurface: focusSurface,
             callbacks: ControlHotkeyRouter.OverlayCallbacks(
                 showExpandedRequest: { [weak self] in self?.expandedRequestCount += 1 },
-                showExpandedAsk: { [weak self] id in self?.expandedAskIds.append(id) },
                 showSessionSwitcher: {},
                 updateSessionSwitcher: {},
                 dismissSessionSwitcher: { [weak self] in self?.sessionSwitcherDismissCount += 1 },
@@ -81,7 +78,6 @@ final class ControlHotkeyRouterTests: XCTestCase {
         activeSessions = nil
         sessionSwitcherDismissCount = nil
         expandedInteractionActive = nil
-        expandedAskIds = nil
         expandedRequestCount = nil
         focusedSessions = nil
         sessionSwitcher = nil
@@ -131,13 +127,7 @@ final class ControlHotkeyRouterTests: XCTestCase {
         XCTAssertTrue(notifications.collapsed.contains(id))
     }
 
-    func testExpandChoosesActiveRequestBeforePluginAsk() throws {
-        _ = try XCTUnwrap(notifications.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "A", description: nil)],
-            transport: MockResponseTransport()
-        ))
+    func testExpandOpensExpandedPanelForActiveRequest() throws {
         _ = try XCTUnwrap(notifications.controlInteractionChannel.add(
             event: EventFactory.makePermission(),
             transport: MockResponseTransport()
@@ -146,20 +136,11 @@ final class ControlHotkeyRouterTests: XCTestCase {
         router.handleInteractionCommand(.expand)
 
         XCTAssertEqual(expandedRequestCount, 1)
-        XCTAssertTrue(expandedAskIds.isEmpty)
     }
 
-    func testExpandChoosesPluginAskWhenNoActiveRequest() throws {
-        let id = try XCTUnwrap(notifications.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "A", description: nil)],
-            transport: MockResponseTransport()
-        ))
-
+    func testExpandDoesNothingWithoutActiveRequest() {
         router.handleInteractionCommand(.expand)
 
-        XCTAssertEqual(expandedAskIds, [id])
         XCTAssertEqual(expandedRequestCount, 0)
     }
 
@@ -212,17 +193,5 @@ private final class HotkeySessionReader: ControlSessionReading {
 
     var activeSessions: [AgentSession] {
         activeSessionsProvider()
-    }
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
     }
 }

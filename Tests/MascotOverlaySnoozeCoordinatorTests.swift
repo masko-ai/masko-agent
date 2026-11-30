@@ -44,7 +44,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
 
     func testTimedSnoozePersistsHidesAndSchedulesWake() {
         runtime.isOverlayActive = true
-        runtime.currentConfig = makeConfig(name: "Sleeping Mascot")
+        runtime.currentConfig = MascotFixtures.idleOnly(name: "Sleeping Mascot")
 
         coordinator.snooze(minutes: 15)
 
@@ -60,7 +60,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
 
     func testIndefiniteSnoozeDoesNotScheduleWake() {
         runtime.isOverlayActive = true
-        runtime.currentConfig = makeConfig(name: "Sleeping Mascot")
+        runtime.currentConfig = MascotFixtures.idleOnly(name: "Sleeping Mascot")
 
         coordinator.snooze(minutes: 0)
 
@@ -76,7 +76,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
 
     func testWakeClearsStateBeforeRestoringConfig() {
         runtime.isOverlayActive = true
-        runtime.currentConfig = makeConfig(name: "Wake Mascot")
+        runtime.currentConfig = MascotFixtures.idleOnly(name: "Wake Mascot")
         coordinator.snooze(minutes: 1)
         runtime.events = []
 
@@ -91,7 +91,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
 
     func testWakeWhileDisabledClearsStateWithoutRestoringConfig() {
         runtime.isOverlayActive = true
-        runtime.currentConfig = makeConfig(name: "Disabled Mascot")
+        runtime.currentConfig = MascotFixtures.idleOnly(name: "Disabled Mascot")
         coordinator.snooze(minutes: 1)
         runtime.isOverlayEnabled = false
         runtime.events = []
@@ -107,7 +107,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
 
     func testCancelClearsStateWithoutRestoringConfig() {
         runtime.isOverlayActive = true
-        runtime.currentConfig = makeConfig(name: "Cancel Mascot")
+        runtime.currentConfig = MascotFixtures.idleOnly(name: "Cancel Mascot")
         coordinator.snooze(minutes: 1)
         runtime.events = []
 
@@ -135,7 +135,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
 
     func testRestoreFutureSnoozeSetsHiddenStateAndSchedulesRemainingWake() {
         preferences.snoozeEndDate = now.addingTimeInterval(60)
-        let config = makeConfig(name: "Restored Mascot")
+        let config = MascotFixtures.idleOnly(name: "Restored Mascot")
 
         let handled = coordinator.restoreIfNeeded(config: config)
 
@@ -149,7 +149,7 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
     func testRestoreExpiredSnoozeClearsTimestampAndFallsThrough() {
         preferences.snoozeEndDate = now.addingTimeInterval(-10)
 
-        let handled = coordinator.restoreIfNeeded(config: makeConfig(name: "Expired Mascot"))
+        let handled = coordinator.restoreIfNeeded(config: MascotFixtures.idleOnly(name: "Expired Mascot"))
 
         XCTAssertFalse(handled)
         XCTAssertFalse(coordinator.isSnoozed)
@@ -166,36 +166,6 @@ final class MascotOverlaySnoozeCoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.isSnoozed)
         XCTAssertNil(preferences.snoozeEndDate)
         XCTAssertEqual(scheduler.intervals, [])
-    }
-
-    private func makeConfig(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1.0",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [
-                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-            ],
-            edges: [
-                MaskoAnimationEdge(
-                    id: "idle-loop",
-                    source: "idle",
-                    target: "idle",
-                    isLoop: true,
-                    duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
-                ),
-            ],
-            inputs: nil,
-            physics: nil
-        )
     }
 }
 

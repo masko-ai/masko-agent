@@ -31,14 +31,6 @@ struct MascotContextTests {
 
     // MARK: - Helpers
 
-    private func makeBus() -> (EventBus, TestSandbox) {
-        let sandbox = TestSandbox()
-        let notifications = NotificationStore(storageDirectory: sandbox.directory)
-        let sessions = SessionStore()
-        let bus = ControlSurfaceTestFactory.eventBus(notifications: notifications, sessions: sessions)
-        return (bus, sandbox)
-    }
-
     /// Spin up a manager + fake app and return the captured runtime context
     /// plus the recorder the manager was given for placement callbacks.
     private func makeFixture(
@@ -61,7 +53,7 @@ struct MascotContextTests {
         let app = CapturingApp()
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         try manager.start(bus: bus)
 
         guard let ctx = app.capturedContext else {
@@ -118,23 +110,19 @@ struct MascotContextTests {
         let (ctx, bus, sandbox, _, manager) = try makeFixture()
         defer { manager.stop(); bus.stopAll(); sandbox.cleanup() }
 
-        var latest: [String: ConditionValue] = [:]
-        bus.subscribe(stage: .resolved) { input in
-            guard let value = input.value else { return }
-            latest[input.name] = value
-        }
+        let resolved = BusResolvedInputRecorder(bus)
 
         let requestId = try #require(
             ctx.mascot.behavior(.working, priority: 60, mode: .background, dedupeKey: "work")
         )
-        #expect(latest["behavior::working"]?.boolValue == true)
+        #expect(resolved.latest["behavior::working"]?.boolValue == true)
 
         ctx.mascot.clear(requestId)
 
-        #expect(latest["behavior::working"]?.boolValue == false)
-        #expect(latest["behavior::rest"]?.boolValue == true)
-        #expect(latest["behavior::ambient"]?.boolValue == false)
-        #expect(latest["behavior::priority"]?.doubleValue == 0)
+        #expect(resolved.latest["behavior::working"]?.boolValue == false)
+        #expect(resolved.latest["behavior::rest"]?.boolValue == true)
+        #expect(resolved.latest["behavior::ambient"]?.boolValue == false)
+        #expect(resolved.latest["behavior::priority"]?.doubleValue == 0)
     }
 
     @Test("action stays active until cleared")
@@ -194,7 +182,7 @@ struct MascotContextTests {
         document.applyMacUpgrades()
         let cache = VideoCache(
             cacheDir: sandbox.directory.appendingPathComponent("player-cache"),
-            downloader: ContextNoDownloads(),
+            downloader: OfflineVideoDownloader(),
             validateVideo: { _ in true }
         )
         let prepared = MascotPlayableDelivery(
@@ -251,14 +239,4 @@ private final class Recorder<T> {
     private var items: [T] = []
     func append(_ item: T) { items.append(item) }
     func snapshot() -> [T] { items }
-}
-
-private struct ContextNoDownloads: VideoDownloading {
-    func download(
-        from url: URL,
-        to stagingURL: URL,
-        progress: @escaping @Sendable (Int64, Int64?) -> Void
-    ) async throws -> VideoDownloadResponse {
-        throw URLError(.notConnectedToInternet)
-    }
 }

@@ -87,7 +87,7 @@ final class AgentActivityDetailTests: XCTestCase {
 
     func testAgentAppHoldsTheDetailActionNextToWorking() throws {
         let fixture = DetailFixture(appId: "claude-code")
-        let controller = AgentSessionBehaviorController(reportsActivityDetail: true)
+        let controller = AgentSessionBehaviorController()
         controller.start(context: fixture.context)
 
         fixture.send([AgentSessionActivity(sessionId: "s1", phase: .running, detail: .thinking)])
@@ -118,17 +118,6 @@ final class AgentActivityDetailTests: XCTestCase {
         fixture.send([AgentSessionActivity(sessionId: "s1", phase: .running, detail: .reading)])
         controller.stop()
         XCTAssertTrue(fixture.control.activeRequests.isEmpty)
-    }
-
-    func testOtherAgentAppsKeepSendingOnlyWorking() {
-        let fixture = DetailFixture(appId: "cursor")
-        let controller = AgentSessionBehaviorController()
-        controller.start(context: fixture.context)
-
-        fixture.send([AgentSessionActivity(sessionId: "c1", phase: .running, detail: .reading)])
-
-        XCTAssertEqual(fixture.control.activeRequests.map(\.name), ["behavior::working"])
-        controller.stop()
     }
 
     // MARK: - Helpers

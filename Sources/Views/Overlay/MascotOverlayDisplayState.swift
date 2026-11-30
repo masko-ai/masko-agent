@@ -11,20 +11,16 @@ final class MascotOverlayDisplayState {
     private nonisolated static let statsPriority: Double = 70
     typealias VisibleScreenFramesProvider = () -> [NSRect]
 
-    private let preferences: MascotOverlayPreferences
     private let visibleScreenFrames: VisibleScreenFramesProvider
-    private var facingPolicy: MascotFacingPolicy
-    private(set) var isDebugVisible: Bool
-    private(set) var isStatsVisible: Bool
+    private let facingPolicy = MascotFacingPolicy()
     private(set) var isStatsAutoHidden: Bool = false
     private(set) var statsAutoHideOpacity: CGFloat = 1
-    /// The real SwiftUI size of the host-rendered stats/debug stack. Window
+    /// The real SwiftUI size of the host-rendered stats stack. Window
     /// placement and surface participation read this same value, so a toast
     /// can never be positioned from a synthetic 28pt pill while the rendered
     /// stack is taller.
     private(set) var statsContentSize = MascotOverlayGeometry.defaultStatsFittingSize
     private(set) var isFacingMirrored: Bool = false
-    private(set) var isFaceScreenCenterEnabled: Bool
     private var presentation: MascotPresentationConfig?
     var onSurfaceParticipationChanged: (() -> Void)?
     var onStatsGeometryChanged: (() -> Void)?
@@ -42,32 +38,11 @@ final class MascotOverlayDisplayState {
     }
 
     init(
-        preferences: MascotOverlayPreferences = MascotOverlayPreferences(),
-        facingPolicy: MascotFacingPolicy = MascotFacingPolicy(),
         visibleScreenFrames: @escaping VisibleScreenFramesProvider = {
             NSScreen.screens.map(\.visibleFrame)
         }
     ) {
-        self.preferences = preferences
         self.visibleScreenFrames = visibleScreenFrames
-        var policy = facingPolicy
-        policy.isFaceScreenCenterEnabled = preferences.isFaceScreenCenterEnabled
-        self.facingPolicy = policy
-        isDebugVisible = preferences.isDebugVisible
-        isStatsVisible = preferences.isStatsVisible
-        isFaceScreenCenterEnabled = preferences.isFaceScreenCenterEnabled
-    }
-
-    func setDebugVisible(_ visible: Bool) {
-        isDebugVisible = visible
-        preferences.isDebugVisible = visible
-    }
-
-    func setStatsVisible(_ visible: Bool) {
-        guard isStatsVisible != visible else { return }
-        isStatsVisible = visible
-        preferences.isStatsVisible = visible
-        onSurfaceParticipationChanged?()
     }
 
     func fadeOutStatsForAutoHide() {
@@ -112,15 +87,6 @@ final class MascotOverlayDisplayState {
         }
         statsContentSize = normalized
         onStatsGeometryChanged?()
-    }
-
-    func setFaceScreenCenterEnabled(_ enabled: Bool) {
-        isFaceScreenCenterEnabled = enabled
-        preferences.isFaceScreenCenterEnabled = enabled
-        facingPolicy.isFaceScreenCenterEnabled = enabled
-        if !enabled {
-            setFacingMirrored(false)
-        }
     }
 
     func setPresentation(_ presentation: MascotPresentationConfig?) {

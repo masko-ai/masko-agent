@@ -1,4 +1,4 @@
-# Masko Desktop docs
+# Masko Agent docs
 
 This folder is for implementation docs that belong with the Swift/macOS
 repository. Parent-repo architecture and contract docs live in
@@ -18,11 +18,7 @@ Use this split:
 |---|---|---|
 | `surface-architecture.md` | Current architecture | Arbitration, keyboard routing, and observability of the surfaces next to the mascot. |
 | `codex-parity.md` | Integration status | Current Codex implementation notes and open follow-ups. |
-| `mascot-player.md` | Current architecture | How the desk mascot runs on MaskoPlayer, and the hidden setting for the old engine. |
-| `proposals/developer-timeline.md` | Implemented foundation / active proposal | One canonical local writer, direct surface and mascot migration, and remaining app, connector, Control, agent, and trace work. |
-| `proposals/surface-contract-decisions.md` | Shipped decisions / active proposal | Current 1.0 surface semantics and the remaining return-value, modal-exit, compatibility, and cross-repo fixture decisions. |
-| `proposals/surface-host-composition.md` | Implemented architecture / runtime-hardening proposal | Current semantic physical hosts, completed ownership refactor, positioning diagnostics, platform experiments, and safe fallbacks. |
-| `proposals/mascot-led-onboarding.md` | Proposal | Future desktop onboarding and setup architecture. |
+| `mascot-player.md` | Current architecture | How the desk mascot runs on MaskoPlayer. |
 
 ## Current code anchors
 
@@ -37,7 +33,6 @@ Use this split:
 | Runtime limits | `Sources/Apps/Runtime/MaskoRuntimeLimits.swift` |
 | Control surfaces/channels | `Sources/Stores/NotificationControlComposition.swift` |
 | Mascot request arbitration | `Sources/Control/Arbiter/MascotInputArbiter.swift` |
-| Response routing | `Sources/Control/Routing/ControlResponseRouter.swift` |
 | Event bus | `Sources/EventBus/EventBus.swift` |
 | Canonical developer timeline | `Sources/Services/MaskoDeveloperTimeline.swift`, `scripts/masko-timeline` |
 | Surface arbitration | `Sources/Apps/MaskoApps/MaskoSurfaceCoordinator.swift`, `Sources/Apps/MaskoApps/MaskoSurfaceArbiter.swift` |
@@ -51,10 +46,10 @@ Use this split:
 
 - Prefer updating `../../masko-core/documentation/desktop/apps.md` over adding another
   app-platform proposal.
-- Keep new desktop implementation proposals under `docs/proposals/` or
-  `../../masko-core/documentation/proposals/`. Existing files under
-  `documentation/proposals/` are historical proposal material and must stay
-  marked as proposals, not current runtime contracts.
+- Keep new implementation proposals under
+  `../../masko-core/documentation/proposals/`. Existing files there are
+  historical proposal material and must stay marked as proposals, not
+  current runtime contracts.
 - Delete obsolete planning notes instead of keeping long inactive material.
 - For integration docs, verify `HookInstaller`, connector source files, and
   focused tests before changing status.

@@ -24,17 +24,4 @@ struct NotificationActions {
     let requestTextInputFocus: () -> Void
     /// Return per-request UI state owned by the Control interaction registry.
     let interactionState: (UUID) -> RequestInteractionState
-
-    static let noop = NotificationActions(
-        decide: { _ in },
-        answer: { _ in },
-        feedback: { _ in },
-        allowWithPermissions: { _ in },
-        later: {},
-        dismiss: {},
-        toggleExpanded: {},
-        focus: {},
-        requestTextInputFocus: {},
-        interactionState: { _ in RequestInteractionState() }
-    )
 }

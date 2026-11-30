@@ -70,10 +70,6 @@ final class AppRuntimeManager {
         registeredApps
     }
 
-    func registeredApp(id: String) -> (any MaskoSystemApp)? {
-        registeredApps.first { $0.id == id }
-    }
-
     // MARK: - Running apps
 
     /// Apps that were available and successfully started.
@@ -104,8 +100,6 @@ final class AppRuntimeManager {
     private var mascotControl: AppRuntimeMascotControl?
     private var committedMascotSnapshot: MascotRuntimeSnapshot?
 
-    var committedMascot: MascotRuntimeSnapshot? { committedMascotSnapshot }
-
     /// Read-only runtime diagnostics. Mutation remains private to App-scoped
     /// contexts and runtime cleanup.
     var activeMascotRequests: [MascotRequestedInput] {
@@ -120,7 +114,7 @@ final class AppRuntimeManager {
     /// point, play): its requests go through the same arbiter as an App's,
     /// so they win or wait by priority like every other request.
     func localAgentMascotContext(source: String) -> MascotContext? {
-        mascotControl?.context(for: source, currentMascot: { [weak self] in self?.committedMascotSnapshot })
+        mascotControl?.context(for: source)
     }
 
     /// Connector registry the app subscriptions attach to. `nil` skips
@@ -300,10 +294,7 @@ final class AppRuntimeManager {
             return .skippedUnavailable
         }
 
-        let mascotContext = startContext.mascotControl.context(
-            for: app.id,
-            currentMascot: { [weak self] in self?.committedMascotSnapshot }
-        )
+        let mascotContext = startContext.mascotControl.context(for: app.id)
         let context = AppRuntimeContext(
             mascot: mascotContext,
             interactions: startContext.interactions,
@@ -544,76 +535,14 @@ final class AppRuntimeManager {
         outcomeForResult: (Result) -> MaskoTimelineOutcome = { _ in .success },
         _ callback: () throws -> Result
     ) rethrows -> Result {
-        let operationId = UUID().uuidString
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let inheritedContext = MaskoTimelineScope.context
-        let started = MaskoDeveloperTimeline.shared.emit(
-            .appCallbackStarted,
-            source: "app-runtime",
-            context: MaskoTimelineContext(
-                traceId: inheritedContext?.traceId,
-                parentEventId: inheritedContext?.parentEventId,
-                operationId: operationId
-            ),
-            level: level,
-            outcome: nil,
-            appId: appId,
-            details: [
-                "callback_kind": .string(kind),
-                "callback_name": .string(name)
-            ]
-        )
-        let context = MaskoTimelineContext(
-            traceId: started.traceId,
-            parentEventId: MaskoDeveloperTimeline.shared.records(level) ? started.eventId : nil,
-            operationId: operationId
-        )
-        return try MaskoTimelineScope.withValue(context) {
+        let trace = AppCallbackTrace(appId: appId, kind: kind, name: name, level: level)
+        return try MaskoTimelineScope.withValue(trace.context) {
             do {
                 let result = try callback()
-                let outcome = outcomeForResult(result)
-                let completionReason: String?
-                switch outcome {
-                case .success:
-                    completionReason = nil
-                case .ignored:
-                    completionReason = "no_handler"
-                default:
-                    completionReason = "delivery_rejected"
-                }
-                MaskoDeveloperTimeline.shared.emit(
-                    .appCallbackCompleted,
-                    source: "app-runtime",
-                    level: level,
-                    outcome: outcome,
-                    reason: completionReason,
-                    appId: appId,
-                    durationMilliseconds: Int(
-                        (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
-                    ),
-                    details: [
-                        "callback_kind": .string(kind),
-                        "callback_name": .string(name)
-                    ]
-                )
+                trace.completed(outcomeForResult(result))
                 return result
             } catch {
-                MaskoDeveloperTimeline.shared.emit(
-                    .appCallbackFailed,
-                    source: "app-runtime",
-                    level: .core,
-                    outcome: .failure,
-                    reason: "callback_threw",
-                    appId: appId,
-                    durationMilliseconds: Int(
-                        (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
-                    ),
-                    details: [
-                        "callback_kind": .string(kind),
-                        "callback_name": .string(name),
-                        "error_type": .string(String(reflecting: type(of: error)))
-                    ]
-                )
+                trace.failed(error)
                 throw error
             }
         }
@@ -626,63 +555,14 @@ final class AppRuntimeManager {
         level: MaskoTimelineLevel = .detail,
         _ callback: () async throws -> Result
     ) async rethrows -> Result {
-        let operationId = UUID().uuidString
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let inheritedContext = MaskoTimelineScope.context
-        let started = MaskoDeveloperTimeline.shared.emit(
-            .appCallbackStarted,
-            source: "app-runtime",
-            context: MaskoTimelineContext(
-                traceId: inheritedContext?.traceId,
-                parentEventId: inheritedContext?.parentEventId,
-                operationId: operationId
-            ),
-            level: level,
-            outcome: nil,
-            appId: appId,
-            details: [
-                "callback_kind": .string(kind),
-                "callback_name": .string(name)
-            ]
-        )
-        let context = MaskoTimelineContext(
-            traceId: started.traceId,
-            parentEventId: MaskoDeveloperTimeline.shared.records(level) ? started.eventId : nil,
-            operationId: operationId
-        )
-        return try await MaskoTimelineScope.withValue(context) {
+        let trace = AppCallbackTrace(appId: appId, kind: kind, name: name, level: level)
+        return try await MaskoTimelineScope.withValue(trace.context) {
             do {
                 let result = try await callback()
-                MaskoDeveloperTimeline.shared.emit(
-                    .appCallbackCompleted,
-                    source: "app-runtime",
-                    level: level,
-                    appId: appId,
-                    durationMilliseconds: Int(
-                        (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
-                    ),
-                    details: [
-                        "callback_kind": .string(kind),
-                        "callback_name": .string(name)
-                    ]
-                )
+                trace.completed(.success)
                 return result
             } catch {
-                MaskoDeveloperTimeline.shared.emit(
-                    .appCallbackFailed,
-                    source: "app-runtime",
-                    outcome: .failure,
-                    reason: "callback_threw",
-                    appId: appId,
-                    durationMilliseconds: Int(
-                        (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
-                    ),
-                    details: [
-                        "callback_kind": .string(kind),
-                        "callback_name": .string(name),
-                        "error_type": .string(String(reflecting: type(of: error)))
-                    ]
-                )
+                trace.failed(error)
                 throw error
             }
         }
@@ -701,6 +581,77 @@ final class AppRuntimeManager {
             reason: reason,
             appId: appId,
             details: ["state": .string(state)]
+        )
+    }
+}
+
+/// One app callback on the developer timeline: started when created, then
+/// completed or failed once.
+private struct AppCallbackTrace {
+    let appId: String
+    let level: MaskoTimelineLevel
+    let context: MaskoTimelineContext
+    private let details: [String: MaskoTimelineValue]
+    private let startedAt = ProcessInfo.processInfo.systemUptime
+
+    init(appId: String, kind: String, name: String, level: MaskoTimelineLevel) {
+        self.appId = appId
+        self.level = level
+        details = ["callback_kind": .string(kind), "callback_name": .string(name)]
+        let operationId = UUID().uuidString
+        let inheritedContext = MaskoTimelineScope.context
+        let started = MaskoDeveloperTimeline.shared.emit(
+            .appCallbackStarted,
+            source: "app-runtime",
+            context: MaskoTimelineContext(
+                traceId: inheritedContext?.traceId,
+                parentEventId: inheritedContext?.parentEventId,
+                operationId: operationId
+            ),
+            level: level,
+            outcome: nil,
+            appId: appId,
+            details: details
+        )
+        context = MaskoTimelineContext(
+            traceId: started.traceId,
+            parentEventId: MaskoDeveloperTimeline.shared.records(level) ? started.eventId : nil,
+            operationId: operationId
+        )
+    }
+
+    private var elapsedMilliseconds: Int {
+        Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+    }
+
+    func completed(_ outcome: MaskoTimelineOutcome) {
+        let reason: String?
+        switch outcome {
+        case .success: reason = nil
+        case .ignored: reason = "no_handler"
+        default: reason = "delivery_rejected"
+        }
+        MaskoDeveloperTimeline.shared.emit(
+            .appCallbackCompleted,
+            source: "app-runtime",
+            level: level,
+            outcome: outcome,
+            reason: reason,
+            appId: appId,
+            durationMilliseconds: elapsedMilliseconds,
+            details: details
+        )
+    }
+
+    func failed(_ error: Error) {
+        MaskoDeveloperTimeline.shared.emit(
+            .appCallbackFailed,
+            source: "app-runtime",
+            outcome: .failure,
+            reason: "callback_threw",
+            appId: appId,
+            durationMilliseconds: elapsedMilliseconds,
+            details: details.merging(["error_type": .string(String(reflecting: type(of: error)))]) { _, new in new }
         )
     }
 }

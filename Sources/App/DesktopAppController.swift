@@ -5,30 +5,28 @@ import Foundation
 /// The app shell of the menu bar app: it owns the stores, starts the
 /// runtime at launch with or without a Masko account, and handles masko://
 /// links (sign-in callbacks and "Add to Mac"). Notices and the account
-/// switch question show as macOS alerts (`DesktopNoticePresenting`).
+/// switch question show as macOS alerts (`DesktopAlertPresenter`).
 @MainActor
 final class DesktopAppController {
     let appStore: AppStore
     let overlayManager: OverlayManager
     let appUpdater: AppUpdater
-    private let notices: any DesktopNoticePresenting
+    private let notices = DesktopAlertPresenter()
 
     /// The link waiting for sign-in, with its `play` flag.
     private var pendingDesktopAuthorization: DesktopAuthorizationDeepLink?
     private var recentMaskoURLFingerprints: [String: Date] = [:]
     private var isStartingApplicationRuntime = false
 
-    /// Nil arguments take the live store, overlay, updater and alerts.
+    /// Nil arguments take the live store, overlay and updater.
     init(
         appStore: AppStore? = nil,
         overlayManager: OverlayManager? = nil,
-        appUpdater: AppUpdater? = nil,
-        notices: (any DesktopNoticePresenting)? = nil
+        appUpdater: AppUpdater? = nil
     ) {
         self.appStore = appStore ?? AppStore()
         self.overlayManager = overlayManager ?? OverlayManager()
         self.appUpdater = appUpdater ?? .live()
-        self.notices = notices ?? DesktopAlertPresenter()
     }
 
     // MARK: - Runtime start

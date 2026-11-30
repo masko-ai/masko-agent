@@ -22,24 +22,6 @@ struct ActiveInteraction {
     }
 }
 
-struct PluginAskState {
-    let id: UUID
-    let pluginId: String
-    let transport: ResponseTransport
-    let receivedAt: Date
-    let payload: AskPayload
-    let message: NotificationMessage
-}
-
-struct ActiveInteractionShutdownDrain {
-    let askIDs: [UUID]
-    let activeTransportIDs: [UUID]
-
-    var isEmpty: Bool {
-        askIDs.isEmpty && activeTransportIDs.isEmpty
-    }
-}
-
 @MainActor
 final class ActiveInteractionRegistry {
     /// One record per live interaction. Interaction states and released
@@ -49,7 +31,6 @@ final class ActiveInteractionRegistry {
     private var interactionStates: [UUID: RequestInteractionState] = [:]
     private var releasedNativePromptPreviews: Set<UUID> = []
     private var preToolUseCache: [String: String] = [:]
-    private var asks: [UUID: PluginAskState] = [:]
 
     /// Short-lived markers for `(sessionId, toolUseId)` pairs whose dismiss
     /// arrived BEFORE the card was inserted (the async-insert race). When a
@@ -160,14 +141,6 @@ final class ActiveInteractionRegistry {
         entries[id]
     }
 
-    func request(for id: UUID) -> InteractionRequest? {
-        entries[id]?.request
-    }
-
-    func transport(for id: UUID) -> ResponseTransport? {
-        entries[id]?.transport
-    }
-
     func releasePreviewIsActive(for id: UUID) -> Bool {
         releasedNativePromptPreviews.contains(id)
     }
@@ -180,12 +153,6 @@ final class ActiveInteractionRegistry {
         interactionStates.removeValue(forKey: id)
         releasedNativePromptPreviews.remove(id)
         entries.removeValue(forKey: id)
-    }
-
-    func matchingIDsForSession(_ sessionId: String) -> [UUID] {
-        entries.values.compactMap { entry in
-            entry.request.sessionId == sessionId ? entry.id : nil
-        }
     }
 
     func matchingIDsForAgent(sessionId: String, agentId: String?) -> [UUID] {
@@ -234,58 +201,21 @@ final class ActiveInteractionRegistry {
         }
     }
 
-    func drainForShutdown() -> ActiveInteractionShutdownDrain {
-        let askIDs = Array(asks.keys)
-        for ask in asks.values {
-            ask.transport.cancel()
-        }
-
+    /// Cancels every live transport and clears the registry. Returns the ids
+    /// of the interactions that were live.
+    func drainForShutdown() -> [UUID] {
         let activeTransportIDs = Array(entries.keys)
         for entry in entries.values {
             entry.transport.cancel()
         }
 
-        asks.removeAll()
         entries.removeAll()
         interactionStates.removeAll()
         releasedNativePromptPreviews.removeAll()
         preToolUseCache.removeAll()
         resolvedToolUseTombstones.removeAll()
 
-        return ActiveInteractionShutdownDrain(
-            askIDs: askIDs,
-            activeTransportIDs: activeTransportIDs
-        )
-    }
-
-    func insertAsk(
-        id: UUID,
-        pluginId: String,
-        transport: ResponseTransport,
-        receivedAt: Date,
-        payload: AskPayload,
-        message: NotificationMessage
-    ) {
-        asks[id] = PluginAskState(
-            id: id,
-            pluginId: pluginId,
-            transport: transport,
-            receivedAt: receivedAt,
-            payload: payload,
-            message: message
-        )
-    }
-
-    func askState(for id: UUID) -> PluginAskState? {
-        asks[id]
-    }
-
-    func removeAsk(id: UUID) -> PluginAskState? {
-        asks.removeValue(forKey: id)
-    }
-
-    func orderedAsks() -> [PluginAskState] {
-        asks.values.sorted { $0.receivedAt < $1.receivedAt }
+        return activeTransportIDs
     }
 
     private func preToolUseKey(sessionId: String, agentId: String?, toolName: String, command: String?) -> String {

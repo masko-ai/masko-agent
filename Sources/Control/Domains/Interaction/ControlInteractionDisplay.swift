@@ -8,13 +8,6 @@ struct ActiveInteractionDisplay: Identifiable {
     let sessionId: String?
 }
 
-struct AskInteractionDisplay: Identifiable {
-    let id: UUID
-    let notification: NotificationMessage
-    let state: InteractionDisplayState
-    let content: InteractionDisplayContent
-}
-
 extension ActiveInteraction {
     func display(notification: NotificationMessage) -> ActiveInteractionDisplay {
         ActiveInteractionDisplay(
@@ -23,17 +16,6 @@ extension ActiveInteraction {
             state: displayState,
             content: displayContent,
             sessionId: request.sessionId
-        )
-    }
-}
-
-extension PluginAskState {
-    var display: AskInteractionDisplay {
-        AskInteractionDisplay(
-            id: id,
-            notification: message,
-            state: displayState,
-            content: displayContent
         )
     }
 }
@@ -58,32 +40,4 @@ struct ControlToastEntry {
         self.sessionId = sessionId
         self.lifecycleIdentity = lifecycleIdentity
     }
-}
-
-@MainActor
-protocol ControlInteractionReading: AnyObject {
-    var activeRequestNotificationIds: [UUID] { get }
-    var firstVisibleActiveRequestId: UUID? { get }
-    var firstActiveRequestId: UUID? { get }
-    var activeInteractionDisplays: [ActiveInteractionDisplay] { get }
-    var orderedAskIds: [UUID] { get }
-    var firstAskId: UUID? { get }
-    var orderedAskDisplays: [AskInteractionDisplay] { get }
-    var orderedToastEntries: [ControlToastEntry] { get }
-    var oldestToastId: UUID? { get }
-    var interactionRevision: Int { get }
-    var collapsedIDs: Set<UUID> { get }
-
-    func activeInteractionDisplay(for id: UUID) -> ActiveInteractionDisplay?
-    func askDisplay(for id: UUID) -> AskInteractionDisplay?
-    func interactionState(for id: UUID) -> RequestInteractionState
-}
-
-@MainActor
-protocol ControlInteractionExecutionReading: AnyObject {
-    var firstVisibleActiveRequestId: UUID? { get }
-    var firstAskId: UUID? { get }
-
-    func activeInteractionExecution(for id: UUID) -> ActiveInteractionExecution?
-    func askExecution(for id: UUID) -> AskInteractionExecution?
 }

@@ -40,7 +40,6 @@ enum AppStoreRuntimeBootstrap {
             sessionStore: sessionStore
         )
         let bus = EventBus(
-            notificationCounts: { notificationStore.counts },
             runtimeControlPorts: control.runtimeControlPorts,
             interactionCoordinator: control.interactionCoordinator
         )

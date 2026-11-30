@@ -1,11 +1,10 @@
 import SwiftUI
 
 /// Stacking container for all overlay notifications. Renders the Control
-/// interaction cards for active requests, plugin asks, and toasts.
+/// interaction cards for active requests and toasts.
 struct NotificationsHUDView: View {
-    /// One question/request at a time: the stacks page instead of piling
-    /// up, with arrows to step through the queue.
-    @State private var askPage = 0
+    /// One request at a time: the stack pages instead of piling up, with
+    /// arrows to step through the queue.
     @State private var requestPage = 0
     @Environment(GlobalHotkeyManager.self) var hotkeyManager
     let controlSurface: ControlInteractionSurface
@@ -20,7 +19,6 @@ struct NotificationsHUDView: View {
         let surface = controlSurface
         let pendingCards = surface.activeRequestCards
         let toastStates = surface.orderedToasts
-        let askCards = surface.orderedAskCards
         let requestsVisible = surfaceDecisionStore.isVisible(
             ControlInteractionSurface.interactionSurfaceDefinition.id
         ) && !surfaceRehostingStore.contains(
@@ -39,7 +37,6 @@ struct NotificationsHUDView: View {
                     toastsStack(toastStates)
                 }
                 if requestsVisible {
-                    asksStack(askCards)
                     notificationsStack(for: pendingCards)
                 }
             }
@@ -47,43 +44,7 @@ struct NotificationsHUDView: View {
             .animation(Motion.standard(Motion.fast), value: hotkeyManager.selectedButtonIndex)
             .animation(Motion.standard(), value: surface.animationRevision)
             .animation(Motion.standard(Motion.base), value: toastStates.count)
-            .animation(Motion.standard(), value: askCards.count)
             .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func asksStack(_ cards: [ControlInteractionSurface.InteractionCard]) -> some View {
-        let index = max(0, min(askPage, cards.count - 1))
-        if cards.count > 1 {
-            queuePager(index: index, count: cards.count) { askPage = $0 }
-        }
-        if let card = cards.indices.contains(index) ? cards[index] : cards.first {
-            let showShortcuts = hotkeyManager.isCmdHeld
-                && hotkeyManager.activeSurfaceCommandID == ControlInteractionSurface.interactionSurfaceDefinition.id
-            if card.isCollapsed {
-                CollapsedRequestPill(
-                    state: card.state,
-                    onExpand: { controlSurface.expand(interactionId: card.id) },
-                    onAllow: {}, // plugin asks don't have an allow-without-answer path
-                    onDeny: { controlSurface.cancelAsk(interactionId: card.id) },
-                    onDismiss: { controlSurface.cancelAsk(interactionId: card.id) },
-                    onFocus: {},
-                    showShortcuts: showShortcuts
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
-            } else {
-                NotificationView(
-                    notification: card.notification,
-                    style: .request(RequestPayload(permissionId: card.id, state: card.state)),
-                    requestContent: card.content,
-                    actions: actions(for: card),
-                    mode: .compact,
-                    showShortcuts: showShortcuts
-                )
-                .id(card.id)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
         }
     }
 
@@ -293,24 +254,13 @@ struct NotificationsHUDView: View {
     private func actions(for card: ControlInteractionSurface.InteractionCard) -> NotificationActions {
         NotificationActions(
             decide: { decision in
-                switch card.kind {
-                case .activeRequest:
-                    ControlResponseOrigin.answer(from: .mascotCard) {
-                        controlSurface.decide(interactionId: card.id, decision)
-                    }
-                case .pluginAsk:
-                    if decision == .deny { controlSurface.cancelAsk(interactionId: card.id) }
+                ControlResponseOrigin.answer(from: .mascotCard) {
+                    controlSurface.decide(interactionId: card.id, decision)
                 }
             },
             answer: { answers in
-                switch card.kind {
-                case .activeRequest:
-                    ControlResponseOrigin.answer(from: .mascotCard) {
-                        controlSurface.submitAnswers(interactionId: card.id, answers)
-                    }
-                case .pluginAsk:
-                    let answer = answers.values.first ?? ""
-                    controlSurface.submitAskAnswer(interactionId: card.id, rawAnswer: answer)
+                ControlResponseOrigin.answer(from: .mascotCard) {
+                    controlSurface.submitAnswers(interactionId: card.id, answers)
                 }
             },
             feedback: { feedback in
@@ -327,13 +277,8 @@ struct NotificationsHUDView: View {
                 controlSurface.collapse(interactionId: card.id)
             },
             dismiss: {
-                switch card.kind {
-                case .activeRequest:
-                    ControlResponseOrigin.answer(from: .mascotCard) {
-                        controlSurface.dismissFromOverlay(interactionId: card.id)
-                    }
-                case .pluginAsk:
-                    controlSurface.cancelAsk(interactionId: card.id)
+                ControlResponseOrigin.answer(from: .mascotCard) {
+                    controlSurface.dismissFromOverlay(interactionId: card.id)
                 }
             },
             toggleExpanded: {

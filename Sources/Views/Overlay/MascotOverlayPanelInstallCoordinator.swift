@@ -9,20 +9,17 @@ final class MascotOverlayPanelInstallCoordinator {
     struct Spec {
         let rect: NSRect
         var isMovableByWindowBackground: Bool?
-        var opacity: CGFloat?
         var parentPanel: OverlayPanel?
         var beforeShow: ((OverlayPanel) -> Void)?
 
         init(
             rect: NSRect,
             isMovableByWindowBackground: Bool? = nil,
-            opacity: CGFloat? = nil,
             parentPanel: OverlayPanel? = nil,
             beforeShow: ((OverlayPanel) -> Void)? = nil
         ) {
             self.rect = rect
             self.isMovableByWindowBackground = isMovableByWindowBackground
-            self.opacity = opacity
             self.parentPanel = parentPanel
             self.beforeShow = beforeShow
         }
@@ -56,9 +53,6 @@ final class MascotOverlayPanelInstallCoordinator {
         let panel = makePanel(spec.rect)
         if let isMovableByWindowBackground = spec.isMovableByWindowBackground {
             panel.isMovableByWindowBackground = isMovableByWindowBackground
-        }
-        if let opacity = spec.opacity {
-            panel.alphaValue = opacity
         }
 
         panel.contentView = controller.view

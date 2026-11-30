@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class TerminalFocusChannelTests: XCTestCase {
-    private var sessions: TerminalFocusSessionReader!
+    private var sessions: FakeSessionReader!
     private var terminalFocusCalls: [TerminalFocusCall] = []
     private var sessionFocusCalls: [String] = []
     private var codexBridgeTargets: [TerminalFocusTarget] = []
@@ -11,7 +11,7 @@ final class TerminalFocusChannelTests: XCTestCase {
     private var channel: TerminalFocusChannel!
 
     override func setUp() async throws {
-        sessions = TerminalFocusSessionReader()
+        sessions = FakeSessionReader()
         terminalFocusCalls = []
         sessionFocusCalls = []
         codexBridgeTargets = []
@@ -151,27 +151,6 @@ final class TerminalFocusChannelTests: XCTestCase {
             terminalPid: terminalPid,
             shellPid: shellPid
         )
-    }
-}
-
-@MainActor
-private final class TerminalFocusSessionReader: ControlSessionReading {
-    var sessions: [AgentSession] = []
-
-    var activeSessions: [AgentSession] {
-        sessions.filter { $0.status == .active }
-    }
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
     }
 }
 

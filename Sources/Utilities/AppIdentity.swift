@@ -12,10 +12,6 @@ import Foundation
 enum AppIdentity {
     static let productName = "Masko Agent"
     static let releaseBundleIdentifier = "com.masko.agent"
-    static let developmentBundleIdentifier = "com.masko.agent.dev"
-
-    /// Masko for Mac, the other app. Only read to stay out of its way.
-    static let maskoForMacBundleIdentifier = "com.masko.desktop"
 
     /// The bundle id the app runs under. A `swift run` binary has none, so
     /// it falls back to the release id.
@@ -47,8 +43,6 @@ enum AppIdentity {
         URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent(dataDirectoryName, isDirectory: true)
     }
-
-    static var dataDirectoryPath: String { dataDirectory.path }
 
     static var hooksDirectoryPath: String {
         dataDirectory.appendingPathComponent("hooks", isDirectory: true).path

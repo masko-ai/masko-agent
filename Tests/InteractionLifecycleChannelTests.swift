@@ -31,20 +31,6 @@ final class InteractionLifecycleChannelTests: XCTestCase {
         XCTAssertEqual(store.firstVisibleActiveRequestId, id)
     }
 
-    func testAsksStaySeparateFromActiveRequests() throws {
-        let askId = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "yes", description: nil)],
-            transport: MockResponseTransport()
-        ))
-
-        XCTAssertNil(store.activeInteractionDisplay(for: askId))
-        XCTAssertEqual(store.activeRequestNotificationIds.count, 0)
-        XCTAssertEqual(store.askDisplay(for: askId)?.id, askId)
-        XCTAssertEqual(store.firstAskId, askId)
-    }
-
     func testVisibleQueriesHonorCollapsedState() throws {
         let first = try XCTUnwrap(store.controlInteractionChannel.add(
             event: EventFactory.makePermission(),
@@ -59,7 +45,7 @@ final class InteractionLifecycleChannelTests: XCTestCase {
 
         store.collapseInteraction(id: first)
 
-        XCTAssertTrue(store.collapsedIDs.contains(first))
+        XCTAssertTrue(store.collapsed.contains(first))
         XCTAssertEqual(store.firstVisibleActiveRequestId, second)
         XCTAssertEqual(store.firstActiveRequestId, first)
     }
@@ -76,30 +62,6 @@ final class InteractionLifecycleChannelTests: XCTestCase {
         lifecycle.dismissByToolUseId(sessionId: sessionId, toolUseId: toolUseId)
 
         XCTAssertNil(store.activeInteractionDisplay(for: id))
-        XCTAssertFalse(lifecycle.hasActiveInteraction(sessionId: sessionId))
-    }
-
-    func testDismissForSessionRemovesEveryRequestOfThatSession() throws {
-        let lifecycle = store.controlInteractionLifecycle
-        let sessionId = "session-\(UUID().uuidString)"
-        let first = try XCTUnwrap(store.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolUseId: "tool-a", sessionId: sessionId),
-            transport: MockResponseTransport()
-        ))
-        let second = try XCTUnwrap(store.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolUseId: "tool-b", sessionId: sessionId),
-            transport: MockResponseTransport()
-        ))
-        let other = try XCTUnwrap(store.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolUseId: "tool-c", sessionId: "session-other"),
-            transport: MockResponseTransport()
-        ))
-
-        lifecycle.dismissForSession(sessionId)
-
-        XCTAssertNil(store.activeInteractionDisplay(for: first))
-        XCTAssertNil(store.activeInteractionDisplay(for: second))
-        XCTAssertNotNil(store.activeInteractionDisplay(for: other))
         XCTAssertFalse(lifecycle.hasActiveInteraction(sessionId: sessionId))
     }
 }

@@ -109,14 +109,6 @@ struct AppRuntimeManagerTests {
 
     // MARK: - Helpers
 
-    private func makeBus() -> (EventBus, TestSandbox) {
-        let sandbox = TestSandbox()
-        let notifications = NotificationStore(storageDirectory: sandbox.directory)
-        let sessions = SessionStore()
-        let bus = ControlSurfaceTestFactory.eventBus(notifications: notifications, sessions: sessions)
-        return (bus, sandbox)
-    }
-
     // MARK: - Register + start
 
     @Test("register then start calls start(context:) on available apps")
@@ -125,11 +117,8 @@ struct AppRuntimeManagerTests {
         let app = FakeMaskoSystemApp(id: "available-app", available: true)
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
 
@@ -155,7 +144,7 @@ struct AppRuntimeManagerTests {
             }
         ))
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer {
             manager.stop()
             bus.stopAll()
@@ -210,7 +199,7 @@ struct AppRuntimeManagerTests {
         )
         manager.register(AgentSystemApp(spec: .claudeCode))
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer {
             manager.stop()
             bus.stopAll()
@@ -238,11 +227,8 @@ struct AppRuntimeManagerTests {
         manager.register(unavailable)
         manager.register(available)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
 
@@ -262,11 +248,8 @@ struct AppRuntimeManagerTests {
         manager.register(b)
         manager.register(c)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
 
@@ -294,7 +277,7 @@ struct AppRuntimeManagerTests {
         manager.register(a)
         manager.register(b)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -317,7 +300,7 @@ struct AppRuntimeManagerTests {
         let manager = AppRuntimeManager()
         manager.register(FakeMaskoSystemApp(id: "any"))
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { sandbox.cleanup() }
 
         try manager.start(bus: bus)
@@ -333,11 +316,8 @@ struct AppRuntimeManagerTests {
         let app = FakeMaskoSystemApp(id: "guarded-app")
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
         #expect(app.didStart)
@@ -355,11 +335,8 @@ struct AppRuntimeManagerTests {
         let app = FakeMaskoSystemApp(id: "guarded-app")
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
         let availabilityChecksAfterFirstStart = app.availabilityCheckCount
@@ -376,8 +353,8 @@ struct AppRuntimeManagerTests {
         let app = FakeMaskoSystemApp(id: "guarded-app")
         manager.register(app)
 
-        let (firstBus, firstSandbox) = makeBus()
-        let (secondBus, secondSandbox) = makeBus()
+        let (firstBus, firstSandbox) = makeTestBus()
+        let (secondBus, secondSandbox) = makeTestBus()
         defer {
             manager.stop()
             firstBus.stopAll()
@@ -406,11 +383,8 @@ struct AppRuntimeManagerTests {
         let app = FakeMaskoSystemApp(id: "guarded-app")
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         var resolvedWorkingInputs: [Bool] = []
         let token = bus.subscribe(stage: .resolved, name: MascotBehaviorFamily.working.inputName) { input in
@@ -428,6 +402,7 @@ struct AppRuntimeManagerTests {
             .working,
             priority: 60,
             mode: .background,
+            routingPolicy: MascotRoutingPolicy(loopExitMode: .afterLoop),
             key: "test"
         )
         manager.stop()
@@ -446,11 +421,8 @@ struct AppRuntimeManagerTests {
         )
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         do {
             try manager.start(bus: bus)
@@ -477,7 +449,7 @@ struct AppRuntimeManagerTests {
             subscriptions: [.connector(connector.id), .interaction(connector.id)]
         )
         manager.register(app)
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer {
             manager.stop()
             bus.stopAll()
@@ -506,11 +478,8 @@ struct AppRuntimeManagerTests {
             subscriptions: [.connector(connector.id)],
             startError: FakeAppStartError.boom
         ))
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         do {
             try manager.start(bus: bus)
@@ -531,11 +500,8 @@ struct AppRuntimeManagerTests {
         manager.register(first)
         manager.register(second)
 
-        let (bus, sandbox) = makeBus()
-        defer {
-            bus.stopAll()
-            sandbox.cleanup()
-        }
+        let (bus, sandbox) = makeTestBus()
+        defer { bus.stopAll(); sandbox.cleanup() }
 
         try manager.start(bus: bus)
 
@@ -550,7 +516,7 @@ struct AppRuntimeManagerTests {
         let app = FakeMaskoSystemApp(id: "any")
         manager.register(app)
 
-        let (bus, sandbox) = makeBus()
+        let (bus, sandbox) = makeTestBus()
         defer { sandbox.cleanup() }
 
         try manager.start(bus: bus)

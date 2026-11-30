@@ -257,7 +257,7 @@ final class MascotDeliveryDocumentTests: XCTestCase {
         let cacheDir = support.appendingPathComponent("videos")
         try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: support) }
-        let cache = VideoCache(cacheDir: cacheDir, downloader: OfflineDownloads(), validateVideo: { _ in true })
+        let cache = VideoCache(cacheDir: cacheDir, downloader: OfflineVideoDownloader(), validateVideo: { _ in true })
         // Lengths measured on an earlier launch.
         let lengths = [
             VideoCache.cacheKey(for: URL(string: "https://cdn.test/to-work.mov")!): 4.04,
@@ -291,16 +291,6 @@ final class MascotDeliveryDocumentTests: XCTestCase {
     }
 
     // MARK: - Fixtures
-
-    private struct OfflineDownloads: VideoDownloading {
-        func download(
-            from url: URL,
-            to stagingURL: URL,
-            progress: @escaping @Sendable (Int64, Int64?) -> Void
-        ) async throws -> VideoDownloadResponse {
-            throw URLError(.notConnectedToInternet)
-        }
-    }
 
     static func config(from delivery: String) -> MaskoAnimationConfig? {
         struct Envelope: Decodable { let runtimeGraph: MascotRuntimeGraph }

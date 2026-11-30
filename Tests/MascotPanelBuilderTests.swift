@@ -44,7 +44,6 @@ final class MascotPanelBuilderTests: XCTestCase {
 
         XCTAssertTrue(launch.observerPanel === mascotPanel)
         XCTAssertEqual(mascotPanel.frame, NSRect(x: 30, y: 40, width: 160, height: 160))
-        XCTAssertEqual(mascotPanel.alphaValue, 0.5, accuracy: 0.001)
         XCTAssertFalse(permissionPanel.isMovableByWindowBackground)
         XCTAssertFalse(overlayHostPanel.isMovableByWindowBackground)
         XCTAssertTrue(mascotPanel.childWindows?.contains(permissionPanel) == true)
@@ -132,9 +131,6 @@ final class MascotPanelBuilderTests: XCTestCase {
         ])
         XCTAssertTrue(solidHitTest(CGPoint(x: statsRect.midX, y: statsRect.midY)))
 
-        displayState.setStatsVisible(false)
-        XCTAssertFalse(solidHitTest(CGPoint(x: statsRect.midX, y: statsRect.midY)))
-        displayState.setStatsVisible(true)
         displayState.fadeOutStatsForAutoHide()
         displayState.orderOutStatsForAutoHide()
         XCTAssertFalse(solidHitTest(CGPoint(x: statsRect.midX, y: statsRect.midY)))
@@ -299,7 +295,6 @@ final class MascotPanelBuilderTests: XCTestCase {
             saved: MascotOverlayConstructionSpec.SavedPreferences(
                 sidePixels: 160,
                 savedOrigin: CGPoint(x: 30, y: 40),
-                savedOpacity: 0.5,
                 hasSavedOrigin: true
             ),
             screenFrame: NSRect(x: 0, y: 0, width: 1000, height: 800)
@@ -336,13 +331,7 @@ final class MascotPanelBuilderTests: XCTestCase {
                     target: "idle",
                     isLoop: true,
                     duration: 1,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
             ],
             inputs: [
@@ -352,8 +341,7 @@ final class MascotPanelBuilderTests: XCTestCase {
                     defaultValue: .bool(false),
                     system: nil
                 ),
-            ],
-            physics: nil
+            ]
         )
     }
 
@@ -364,8 +352,7 @@ final class MascotPanelBuilderTests: XCTestCase {
     }
 
     private func makeDisplayState() -> MascotOverlayDisplayState {
-        let defaults = UserDefaults(suiteName: "MascotPanelBuilderTests-\(UUID().uuidString)")!
-        return MascotOverlayDisplayState(preferences: MascotOverlayPreferences(defaults: defaults))
+        MascotOverlayDisplayState()
     }
 }
 
@@ -455,7 +442,6 @@ private final class PermissionHUDHostSpy: MascotHUDLayoutHost {
     func setMascotFrameForHUD(_ frame: NSRect, animated: Bool) {}
     func setPermissionPanelFrameForHUD(_ frame: NSRect) {}
     func syncMascotRuntimeAfterResize(side: CGFloat, origin: CGPoint) {}
-    func syncMascotDebugInsetsAfterResize() {}
 }
 
 @MainActor

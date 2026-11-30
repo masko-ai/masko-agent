@@ -11,26 +11,16 @@ import Foundation
 /// Performance: one token file check or write and one comparison of the
 /// two hook-sender binaries per launch, off the main thread.
 enum LocalAgentLink {
-    struct Outcome: Equatable {
-        var tokenFileError: String?
-        var hookSenderError: String?
-    }
-
-    @discardableResult
-    static func prepareForLaunch() -> Outcome {
-        var outcome = Outcome()
+    static func prepareForLaunch() {
         do {
             try HTTPTokenFile.writeCurrent()
         } catch {
-            outcome.tokenFileError = error.localizedDescription
             print("[masko-agent] Could not write the local API token file: \(error)")
         }
         do {
             try HookInstaller.ensureBinaryExists()
         } catch {
-            outcome.hookSenderError = error.localizedDescription
             print("[masko-agent] Could not refresh hook-sender: \(error)")
         }
-        return outcome
     }
 }

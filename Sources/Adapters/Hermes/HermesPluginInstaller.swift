@@ -12,7 +12,6 @@ enum HermesPluginInstaller {
     static let pluginName = "masko-agent"
     static let hermesPluginsDir = NSHomeDirectory() + "/.hermes/plugins"
     static let installedPluginDir = hermesPluginsDir + "/" + pluginName
-    static var tokenFile: String { HTTPTokenFile.path }
 
     struct Status: Equatable {
         let hermesAvailable: Bool
@@ -23,10 +22,6 @@ enum HermesPluginInstaller {
 
         var registered: Bool {
             hermesAvailable && pluginFilesInstalled && pluginCurrent && pluginEnabled && tokenCurrent
-        }
-
-        var hasLocalFootprint: Bool {
-            pluginFilesInstalled || pluginEnabled || tokenCurrent
         }
 
         var hasPluginFootprint: Bool {
@@ -122,10 +117,6 @@ enum HermesPluginInstaller {
         return pluginConfig.enabled.contains(pluginName) && !pluginConfig.disabled.contains(pluginName)
     }
 
-    static func isRegistered() -> Bool {
-        status().registered
-    }
-
     static func install() throws {
         guard let hermesURL = hermesExecutableURL() else {
             throw InstallError.hermesBinaryNotFound
@@ -169,9 +160,9 @@ enum HermesPluginInstaller {
         }
     }
 
-    /// The token file stays by default: hook-sender and the OpenCode plugin
-    /// read the same file.
-    static func uninstall(removeTokenFile: Bool = false) throws {
+    /// The token file stays: hook-sender and the OpenCode plugin read the
+    /// same file.
+    static func uninstall() throws {
         var disableError: String?
         if let hermesURL = hermesExecutableURL() {
             let result = runHermes(arguments: ["plugins", "disable", pluginName], executableURL: hermesURL)
@@ -186,9 +177,6 @@ enum HermesPluginInstaller {
         do {
             if FileManager.default.fileExists(atPath: installedPluginDir) {
                 try FileManager.default.removeItem(atPath: installedPluginDir)
-            }
-            if removeTokenFile, FileManager.default.fileExists(atPath: tokenFile) {
-                try FileManager.default.removeItem(atPath: tokenFile)
             }
         } catch {
             throw InstallError.removeFailed(error.localizedDescription)

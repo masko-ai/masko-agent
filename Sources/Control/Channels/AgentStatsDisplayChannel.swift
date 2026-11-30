@@ -13,10 +13,6 @@ final class AgentStatsDisplayChannel {
         displayState = state
         revision += 1
     }
-
-    func clear() {
-        publish(.empty)
-    }
 }
 
 struct AgentStatsDisplayState: Equatable {

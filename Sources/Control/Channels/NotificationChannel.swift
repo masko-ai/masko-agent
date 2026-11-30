@@ -8,31 +8,12 @@ struct ToastNotificationDelivery {
     let lifecycleIdentity: MaskoSurfaceLifecycleIdentity?
 }
 
-struct PassiveNotificationRequest {
-    let message: NotificationMessage
-    let shouldSweepOrphanedPending: Bool
-}
-
-@MainActor
-protocol NotificationChannelBackend: AnyObject {
-    func persistPassiveNotification(_ request: PassiveNotificationRequest)
-    func persistToastNotification(_ delivery: ToastNotificationDelivery)
-    func dismissToastNotification(id: UUID)
-    func dismissToastNotificationsForSession(_ sessionId: String)
-}
-
 @MainActor
 final class NotificationChannel {
-    private weak var backend: (any NotificationChannelBackend)?
+    private weak var backend: NotificationStore?
 
-    init(backend: any NotificationChannelBackend) {
+    init(backend: NotificationStore) {
         self.backend = backend
-    }
-
-    @discardableResult
-    func ingest(_ request: PassiveNotificationRequest) -> UUID? {
-        backend?.persistPassiveNotification(request)
-        return request.message.id
     }
 
     @discardableResult

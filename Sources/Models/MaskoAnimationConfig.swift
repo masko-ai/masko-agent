@@ -20,8 +20,8 @@ struct MaskoAnimationConfig: Codable {
         autoPlay: Bool,
         nodes: [MaskoAnimationNode],
         edges: [MaskoAnimationEdge],
-        inputs: [MaskoAnimationInput]?,
-        physics: PhysicsConfig?,
+        inputs: [MaskoAnimationInput]? = nil,
+        physics: PhysicsConfig? = nil,
         presentation: MascotPresentationConfig? = nil
     ) {
         self.version = version
@@ -79,61 +79,6 @@ enum MascotNaturalFacing: String, Codable {
 struct PhysicsConfig: Codable {
     let gravity: Double
     let bounce: Double?
-    let motion: MotionConfig?
-}
-
-/// Per-mascot accelerometer configuration. Basic tilt drift has an app-level
-/// default when the user enables Motion; mascots can override or disable it
-/// here. Slap and shake remain mascot opt-in because they route into authored
-/// graph reactions.
-struct MotionConfig: Codable {
-    let tiltDrift: MotionTiltDrift?
-    let slap: MotionSlap?
-    let shake: MotionShake?
-}
-
-/// Continuous horizontal/vertical drift driven by the laptop tilt.
-struct MotionTiltDrift: Codable {
-    let enabled: Bool?
-    /// Which axes respond. Accepts "x", "y", or both. Defaults to ["x"].
-    let axes: [String]?
-    /// Dead zone: gravity component magnitude below this is ignored.
-    /// 0 = hair-trigger, 0.5 = only moderate tilts register.
-    let threshold: Double?
-    /// Points/sec drift at full 1g tilt. When omitted, the runtime uses a
-    /// screen-relative app default.
-    let strength: Double?
-    /// Low-pass smoothing coefficient 0..1. Higher = smoother/lazier.
-    let smoothing: Double?
-    /// If true, mascot drifts TOWARD the high side (anti-gravity feel).
-    let invert: Bool?
-}
-
-/// Discrete impact trigger. Publishes raw `motion::slapped` and
-/// `motion::slapMagnitude` facts. System apps should normally map those facts
-/// to graph-facing `action::*` requests such as `action::boop`; direct canvas
-/// use is kept for legacy/internal graphs.
-struct MotionSlap: Codable {
-    let enabled: Bool?
-    /// Minimum g-force to register as a slap. 1.2 is a light tap.
-    let threshold: Double?
-    /// Seconds between consecutive triggers.
-    let cooldown: Double?
-}
-
-/// Multi-peak shake detection. Fires `motion::shaken` after `minPeaks`
-/// spikes within `windowSec` and publishes `motion::shakeIntensity`
-/// (peak average g).
-struct MotionShake: Codable {
-    let enabled: Bool?
-    /// Per-peak g-force threshold.
-    let peakThreshold: Double?
-    /// Number of peaks within window to constitute a shake.
-    let minPeaks: Int?
-    /// Rolling window length in seconds.
-    let windowSec: Double?
-    /// Seconds to suppress further triggers after one fires.
-    let cooldown: Double?
 }
 
 struct MaskoAnimationNode: Codable, Identifiable {
@@ -165,10 +110,10 @@ struct MaskoAnimationEdge: Codable, Identifiable {
     /// Durable identity of this animation on the server. See
     /// ``MaskoAnimationNode/assetId``.
     var videoAssetId: String?
-    let priority: Double?    // Any finite number, fractions allowed: higher = checked first
-    let speed: Double?       // Playback rate (defaults to 1.0)
-    let sound: EdgeSound?    // Optional sound to play on this edge
-    let movement: EdgeMovement?
+    var priority: Double?    // Any finite number, fractions allowed: higher = checked first
+    var speed: Double?       // Playback rate (defaults to 1.0)
+    var sound: EdgeSound?    // Optional sound to play on this edge
+    var movement: EdgeMovement?
     /// What happens in this clip and when, read from its video by Masko
     /// (`include=motion.timeline`). Nil for clips not analysed.
     var motionTimeline: MascotMotionTimeline? = nil
@@ -180,13 +125,7 @@ struct MaskoAnimationEdge: Codable, Identifiable {
     /// movement, else, for a clip that walks in place, its `travel`, so the
     /// foot on the ground stays still on the screen.
     var effectiveMovement: EdgeMovement? {
-        if let movement { return movement }
-        guard let travel = motionTimeline?.travel, travel.count >= 2 else { return nil }
-        let rate = max(speed ?? 1, 0.01)
-        return EdgeMovement(
-            vx: nil, vy: nil, vxFrom: nil, vyFrom: nil, easing: nil,
-            keyframes: travel.map { MovementKeyframe(t: $0.t / rate, x: $0.x, y: 0, smooth: false) }
-        )
+        movement(playingAt: speed ?? 1)
     }
 
     /// The movement for the clip as it actually plays, at `rate` times its
@@ -198,7 +137,6 @@ struct MaskoAnimationEdge: Codable, Identifiable {
         guard let travel = motionTimeline?.travel, travel.count >= 2 else { return nil }
         let rate = max(rate, 0.01)
         return EdgeMovement(
-            vx: nil, vy: nil, vxFrom: nil, vyFrom: nil, easing: nil,
             keyframes: travel.map { MovementKeyframe(t: $0.t / rate, x: $0.x, y: 0, smooth: false) }
         )
     }
@@ -229,12 +167,12 @@ struct MovementKeyframe: Codable {
 }
 
 struct EdgeMovement: Codable {
-    let vx: Double?
-    let vy: Double?
-    let vxFrom: Double?
-    let vyFrom: Double?
-    let easing: MovementEasing?
-    let keyframes: [MovementKeyframe]?
+    var vx: Double?
+    var vy: Double?
+    var vxFrom: Double?
+    var vyFrom: Double?
+    var easing: MovementEasing?
+    var keyframes: [MovementKeyframe]?
 }
 
 enum MovementEasing: Codable {

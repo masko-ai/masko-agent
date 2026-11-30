@@ -22,8 +22,8 @@ final class MascotOverlayActivationEffectsCoordinatorTests: XCTestCase {
             persistConfig: { _ in }
         )
 
-        coordinator.runtimeDidCommit(config: makeConfig(name: "Shared Name"))
-        coordinator.runtimeDidCommit(config: makeConfig(name: "Shared Name"))
+        coordinator.runtimeDidCommit(config: MascotFixtures.idleOnly(name: "Shared Name"))
+        coordinator.runtimeDidCommit(config: MascotFixtures.idleOnly(name: "Shared Name"))
 
         XCTAssertEqual(visibleMascotIds, [firstId, secondId])
         XCTAssertEqual(tracked.count, 2)
@@ -42,7 +42,7 @@ final class MascotOverlayActivationEffectsCoordinatorTests: XCTestCase {
             persistConfig: { _ in }
         )
 
-        coordinator.runtimeDidCommit(config: makeConfig(name: "Visible"))
+        coordinator.runtimeDidCommit(config: MascotFixtures.idleOnly(name: "Visible"))
         coordinator.runtimeDidTeardown()
 
         XCTAssertEqual(visibleMascotNames, ["Visible", nil])
@@ -63,7 +63,7 @@ final class MascotOverlayActivationEffectsCoordinatorTests: XCTestCase {
         )
         let data = Data([1, 2, 3])
 
-        coordinator.preloadVideos(for: makeConfig(name: "Otto"))
+        coordinator.preloadVideos(for: MascotFixtures.idleOnly(name: "Otto"))
         coordinator.persistConfig(data)
         await fulfillment(of: [preloadFinished], timeout: 1)
 
@@ -93,39 +93,9 @@ final class MascotOverlayActivationEffectsCoordinatorTests: XCTestCase {
             persistConfig: { _ in }
         )
 
-        coordinator.preloadVideos(for: makeConfig(name: "First"))
+        coordinator.preloadVideos(for: MascotFixtures.idleOnly(name: "First"))
         await fulfillment(of: [firstStarted], timeout: 1)
-        coordinator.preloadVideos(for: makeConfig(name: "Second"))
+        coordinator.preloadVideos(for: MascotFixtures.idleOnly(name: "Second"))
         await fulfillment(of: [firstCancelled, secondFinished], timeout: 1)
-    }
-
-    private func makeConfig(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1.0",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [
-                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-            ],
-            edges: [
-                MaskoAnimationEdge(
-                    id: "idle-loop",
-                    source: "idle",
-                    target: "idle",
-                    isLoop: true,
-                    duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
-                ),
-            ],
-            inputs: nil,
-            physics: nil
-        )
     }
 }

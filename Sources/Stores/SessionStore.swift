@@ -26,8 +26,6 @@ struct AgentSession: Identifiable, Codable {
     /// is not in `CodingKeys`.
     var activityDetail: AgentSessionActivity.Detail = .other
 
-    var isCompacting: Bool { phase == .compacting }
-
     init(
         id: String,
         projectDir: String?,
@@ -216,18 +214,6 @@ final class SessionStore {
 
     var activeSessions: [AgentSession] {
         sessions.filter { $0.status == .active }
-    }
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
     }
 
     func activity(for source: AgentSource) -> [AgentSessionActivity] {

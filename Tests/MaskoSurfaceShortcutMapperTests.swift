@@ -133,10 +133,9 @@ final class StatsSurfaceParticipationTests: XCTestCase {
         var changes = 0
         state.onSurfaceParticipationChanged = { changes += 1 }
 
-        state.setStatsVisible(!state.isStatsVisible)
         state.orderOutStatsForAutoHide()
         state.prepareStatsForAutoHideRestore()
 
-        XCTAssertEqual(changes, 3)
+        XCTAssertEqual(changes, 2)
     }
 }

@@ -39,8 +39,6 @@ private final class RuntimeSurfaceSpy: MascotOverlayRuntimeSurface {
     private(set) var inputs: [String] = []
     private(set) var refreshCount = 0
 
-    func handleEventTrigger(_ trigger: MascotRuntimeEventTrigger) {}
-
     func setMascotInput(
         name: String,
         value: ConditionValue,

@@ -23,12 +23,7 @@ final class PhysicsEnginePlacementTests: XCTestCase {
         engine.setScreenBoundsForTesting(NSRect(x: 0, y: 0, width: 1000, height: 800))
         engine.setEdgeMovement(
             EdgeMovement(
-                vx: 1000,
-                vy: nil,
-                vxFrom: nil,
-                vyFrom: nil,
-                easing: nil,
-                keyframes: nil
+                vx: 1000
             ),
             duration: 1,
             isLoop: true

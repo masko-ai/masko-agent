@@ -25,11 +25,6 @@ struct MaskoSurfaceLifecycleIdentity: Equatable, Sendable {
         )
         self.presentationId = presentationId
     }
-
-    init(identity: MaskoSurfaceIdentity, presentationId: String) {
-        self.identity = identity
-        self.presentationId = presentationId
-    }
 }
 
 /// Attention competition between overlapping surfaces. It mirrors the mascot

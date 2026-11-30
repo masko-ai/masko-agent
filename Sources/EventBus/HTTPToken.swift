@@ -27,9 +27,7 @@ import Security
 ///
 /// # Rotation
 ///
-/// The token is generated once and kept. ``regenerate()`` replaces it and
-/// rewrites the token file, so local clients pick the new value up on
-/// their next request.
+/// The token is generated once and kept.
 enum HTTPToken {
     private static let service = "com.masko.agent.event-bus"
     private static let account = "http-api-token"
@@ -93,19 +91,6 @@ enum HTTPToken {
             }
             return Resolution(token: generate(), persist: false)
         }
-    }
-
-    /// Generate a new token, overwrite the stored one and rewrite the token
-    /// file so local clients follow.
-    @discardableResult
-    static func regenerate() -> String {
-        let fresh = generate()
-        lock.lock()
-        writeToken(fresh)
-        _cached = fresh
-        lock.unlock()
-        try? HTTPTokenFile.write(fresh)
-        return fresh
     }
 
     /// Validate an `Authorization` header value. Accepts `Bearer <token>`.

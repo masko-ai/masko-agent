@@ -38,7 +38,7 @@ final class E2EHarness {
 
     /// A pending permission or elicitation blocks the agent until answered.
     var agentNeedsAttention: Bool {
-        notifications.counts.activeRequests > 0 || notifications.counts.activeElicitations > 0
+        notifications.pending.contains { $0.category == .permissionRequest || $0.category == .elicitationDialog }
     }
 
     init() {
@@ -152,7 +152,7 @@ final class E2EHarness {
         }
 
         for _ in 0..<500 {
-            if let msg = matchPending(for: event) {
+            if let msg = notifications.pendingMessage(for: event) {
                 return (task, msg.id)
             }
             try? await Task.sleep(nanoseconds: 1_000_000)
@@ -268,14 +268,16 @@ final class E2EHarness {
         }
         return context
     }
+}
 
-    private func matchPending(for event: AgentEvent) -> NotificationMessage? {
-        notifications.pending.first { msg in
+extension NotificationStore {
+    /// The pending card an agent event opened, by event id or session id.
+    func pendingMessage(for event: AgentEvent) -> NotificationMessage? {
+        pending.first { msg in
             if let id = msg.decode(ClaudePermissionPayload.self)?.eventId, id == event.id {
                 return true
             }
-            if let sid = msg.decode(ClaudeElicitationPayload.self)?.sessionId,
-               sid == event.sessionId {
+            if let sid = msg.decode(ClaudeElicitationPayload.self)?.sessionId, sid == event.sessionId {
                 return true
             }
             return false

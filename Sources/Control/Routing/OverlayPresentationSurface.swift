@@ -8,7 +8,6 @@ import Foundation
 protocol OverlayPresentationSurface: AnyObject {
     var isExpandedInteractionActive: Bool { get }
     func showExpandedPermission()
-    func showExpandedAsk(id: UUID)
     func showSessionSwitcher()
     func updateSessionSwitcher()
     func dismissSessionSwitcher()

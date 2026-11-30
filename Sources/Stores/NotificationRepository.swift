@@ -5,7 +5,6 @@ struct NotificationSnapshots {
     var pending: [NotificationMessage]
     var history: [NotificationMessage]
     var unread: Int
-    var counts: NotificationCounts
 }
 
 final class NotificationRepository {
@@ -32,32 +31,13 @@ final class NotificationRepository {
         }
     }
 
-    func activePendingRowsExcludingAsks() throws -> [NotificationMessage] {
+    func activePendingRows() throws -> [NotificationMessage] {
         try db.read { db in
             try NotificationMessage
                 .filter(NotificationMessage.Columns.resolution == ResolutionOutcome.pending.rawValue)
                 .filter(NotificationMessage.Columns.archivedAt == nil)
                 .filter(NotificationMessage.Columns.isActive == true)
-                .filter(NotificationMessage.Columns.payloadType != PayloadType.ask)
                 .fetchAll(db)
-        }
-    }
-
-    func markAllAsRead() throws {
-        try db.write { db in
-            try db.execute(
-                sql: "UPDATE notifications SET is_read=1, read_at=COALESCE(read_at, ?) WHERE is_read=0 AND archived_at IS NULL",
-                arguments: [Date()]
-            )
-        }
-    }
-
-    func archiveResolvedRows() throws {
-        try db.write { db in
-            try db.execute(
-                sql: "UPDATE notifications SET archived_at=? WHERE resolution != 'pending' AND archived_at IS NULL",
-                arguments: [Date()]
-            )
         }
     }
 
@@ -111,12 +91,10 @@ final class NotificationRepository {
                 sql: "SELECT COUNT(*) FROM notifications WHERE is_read=0 AND archived_at IS NULL"
             ) ?? 0
 
-            let visiblePendingRows = pendingRows.filter { $0.payloadType != PayloadType.ask }
             return NotificationSnapshots(
-                pending: visiblePendingRows,
+                pending: pendingRows,
                 history: historyRows,
-                unread: unreadCount,
-                counts: try computeCounts(db, unread: unreadCount, pendingRows: visiblePendingRows)
+                unread: unreadCount
             )
         }
     }
@@ -134,37 +112,5 @@ final class NotificationRepository {
             mutate(&row)
             try row.update(db)
         }
-    }
-
-    private func computeCounts(
-        _ db: Database,
-        unread: Int,
-        pendingRows: [NotificationMessage]
-    ) throws -> NotificationCounts {
-        var counts = NotificationCounts()
-        counts.unread = unread
-        counts.pendingTotal = pendingRows.count
-
-        for row in pendingRows {
-            if row.category == .permissionRequest { counts.activeRequests += 1 }
-            if row.category == .elicitationDialog { counts.activeElicitations += 1 }
-            counts.activeBySource[row.sourceId, default: 0] += 1
-        }
-
-        let unreadBySource = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT source_id, COUNT(*) AS c FROM notifications
-                 WHERE is_read=0 AND archived_at IS NULL
-              GROUP BY source_id
-            """
-        )
-        for row in unreadBySource {
-            let source: String = row["source_id"]
-            let count: Int = row["c"]
-            counts.unreadBySource[source] = count
-        }
-
-        return counts
     }
 }

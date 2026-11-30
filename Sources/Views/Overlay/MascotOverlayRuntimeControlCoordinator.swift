@@ -33,11 +33,6 @@ final class MascotOverlayRuntimeControlCoordinator: MascotOverlayRuntimeSurface 
         self.updateAutoHide = updateAutoHide
     }
 
-    func handleEventTrigger(_ trigger: MascotRuntimeEventTrigger) {
-        refreshMascotInputSnapshot()
-        runtime()?.setAgentEventTrigger(trigger.name)
-    }
-
     func setMascotInput(
         name: String,
         value: ConditionValue,

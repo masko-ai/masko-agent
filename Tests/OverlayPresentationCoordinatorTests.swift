@@ -6,7 +6,7 @@ final class OverlayPresentationCoordinatorTests: XCTestCase {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
     private var hotkeys: GlobalHotkeyManager!
-    private var sessionReader: OverlayPresentationSessionReader!
+    private var sessionReader: FakeSessionReader!
     private var host: OverlayPresentationHostSpy!
     private var scheduler: OverlayPresentationDelayedSchedulerSpy!
     private var rehostingStore: MaskoSurfaceRehostingStore!
@@ -17,7 +17,7 @@ final class OverlayPresentationCoordinatorTests: XCTestCase {
         sandbox = TestSandbox()
         notifications = NotificationStore(storageDirectory: sandbox.directory)
         hotkeys = GlobalHotkeyManager()
-        sessionReader = OverlayPresentationSessionReader()
+        sessionReader = FakeSessionReader()
         host = OverlayPresentationHostSpy()
         scheduler = OverlayPresentationDelayedSchedulerSpy()
         rehostingStore = MaskoSurfaceRehostingStore()
@@ -89,22 +89,6 @@ final class OverlayPresentationCoordinatorTests: XCTestCase {
         XCTAssertEqual(host.participationChangeCount, 2)
     }
 
-    func testExpandedAskUsesSamePresentationState() throws {
-        let askId = try XCTUnwrap(notifications.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "Yes", description: nil)],
-            transport: MockResponseTransport()
-        ))
-
-        coordinator.showExpandedAsk(id: askId)
-
-        XCTAssertTrue(coordinator.isExpandedInteractionActive)
-        XCTAssertTrue(rehostingStore.contains(ControlInteractionSurface.interactionSurfaceDefinition.id))
-        XCTAssertEqual(host.participationChangeCount, 1)
-        XCTAssertEqual(host.delegateCount, 1)
-    }
-
     func testExpandedPermissionNoOpsWhenNoVisibleRequestExists() {
         coordinator.showExpandedPermission()
 
@@ -112,29 +96,6 @@ final class OverlayPresentationCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.expandedPanel)
         XCTAssertEqual(host.participationChangeCount, 0)
         XCTAssertEqual(host.delegateCount, 0)
-    }
-
-    func testExpandedAskNoOpsForMissingAskId() {
-        coordinator.showExpandedAsk(id: UUID())
-
-        XCTAssertFalse(coordinator.isExpandedInteractionActive)
-        XCTAssertNil(coordinator.expandedPanel)
-        XCTAssertEqual(host.participationChangeCount, 0)
-        XCTAssertEqual(host.delegateCount, 0)
-    }
-
-    func testPendingResolutionCheckDoesNotDismissExpandedAsk() throws {
-        let askId = try XCTUnwrap(notifications.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "Yes", description: nil)],
-            transport: MockResponseTransport()
-        ))
-        coordinator.showExpandedAsk(id: askId)
-
-        coordinator.dismissIfExpandedRequestResolved(activeRequestIds: [])
-
-        XCTAssertTrue(coordinator.isExpandedInteractionActive)
     }
 
     func testDismissIfExpandedRequestResolvedClosesOnlyMissingRequest() throws {
@@ -235,26 +196,5 @@ private final class OverlayPresentationDelayedSchedulerSpy {
         let pending = actions
         actions.removeAll()
         pending.forEach { $0() }
-    }
-}
-
-@MainActor
-private final class OverlayPresentationSessionReader: ControlSessionReading {
-    var sessions: [AgentSession] = []
-
-    var activeSessions: [AgentSession] {
-        sessions.filter { $0.status == .active }
-    }
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
     }
 }

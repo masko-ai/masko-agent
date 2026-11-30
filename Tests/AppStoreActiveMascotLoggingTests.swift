@@ -66,9 +66,7 @@ final class AppStoreActiveMascotLoggingTests: XCTestCase {
                         transparentThumbnailUrl: nil
                     )
                 ],
-                edges: [],
-                inputs: nil,
-                physics: nil
+                edges: []
             ),
             addedAt: Date(timeIntervalSince1970: 0),
             templateSlug: slug,

@@ -7,7 +7,6 @@ enum ExtensionInstaller {
     // MARK: - Constants
 
     private static let extensionId = "masko.masko-terminal-focus"
-    private static let jetbrainsPluginId = "ai.masko.terminal-focus"
 
     /// VS Code-family IDEs: (bundleId, CLI command, URI scheme, common CLI paths, skipAutoInstall)
     private static let vscodeConfigs: [(bundleId: String, command: String, scheme: String, paths: [String], skipAutoInstall: Bool)] = [
@@ -293,25 +292,6 @@ enum ExtensionInstaller {
         }
 
         throw ExtensionError.noIDEFound
-    }
-
-    /// Uninstall the extension from all detected IDEs
-    static func uninstall() {
-        // VS Code family
-        for ide in vscodeConfigs {
-            guard let cliPath = resolveCommand(ide) else { continue }
-            _ = try? SafeProcessRunner.run(
-                executablePath: cliPath,
-                arguments: ["--uninstall-extension", extensionId],
-                timeout: 20
-            )
-        }
-        // JetBrains family
-        for jb in jetbrainsConfigs {
-            guard let pluginsDir = jetbrainsPluginsDir(bundleId: jb.bundleId) else { continue }
-            let pluginDir = (pluginsDir as NSString).appendingPathComponent("masko-terminal-focus")
-            try? FileManager.default.removeItem(atPath: pluginDir)
-        }
     }
 
     /// Get the URI scheme for a given terminal PID's IDE bundle

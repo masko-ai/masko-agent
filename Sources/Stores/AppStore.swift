@@ -194,10 +194,6 @@ final class AppStore {
         control.mascotSpeechSurface
     }
 
-    func systemApp(id: String) -> (any MaskoSystemApp)? {
-        runtimeManager?.registeredApp(id: id)
-    }
-
     /// All registered system apps.
     var allSystemApps: [any MaskoSystemApp] {
         runtimeManager?.registeredSystemApps ?? []
@@ -489,8 +485,6 @@ final class AppStore {
         )
     }
 
-    var activeSessionCount: Int { control.activeSessionCount }
-
 
     /// True while local data moves into an account's storage, so an account
     /// switch cannot rebind the databases halfway through a move.
@@ -755,14 +749,6 @@ final class AppStore {
                 sessionId: display.sessionId
             )
         }
-        let askInteractions = control.interactionReader.orderedAskDisplays.map { display in
-            DebugDesktopInteractionState(
-                id: display.id.uuidString,
-                kind: "ask",
-                sourceId: display.notification.sourceId,
-                sessionId: nil
-            )
-        }
 
         let winnerId = runtimeManager.resolvedMascotWinner?.id
         let mascotRequests = runtimeManager.activeMascotRequests.map { request in
@@ -830,7 +816,7 @@ final class AppStore {
             apps: apps,
             sessions: buildSessionsSnapshot().sessions,
             stats: stats,
-            interactions: (activeInteractions + askInteractions).sorted { $0.id < $1.id },
+            interactions: activeInteractions.sorted { $0.id < $1.id },
             mascotRequests: mascotRequests.sorted { $0.id < $1.id },
             health: health.sorted { $0.appId < $1.appId }
         )
@@ -1065,9 +1051,6 @@ final class AppStore {
             callbacks: AppStoreHotkeySyncCoordinator.OverlayCallbacks(
                 showExpandedRequest: { [weak self] in
                     self?.overlayPresentationSurface?.showExpandedPermission()
-                },
-                showExpandedAsk: { [weak self] id in
-                    self?.overlayPresentationSurface?.showExpandedAsk(id: id)
                 },
                 showSessionSwitcher: { [weak self] in
                     self?.overlayPresentationSurface?.showSessionSwitcher()
@@ -1337,7 +1320,6 @@ final class AppStore {
         let surface = control.interactionSurface
         let waiting = surface.orderedToasts.count
             + surface.activeRequestCards.count
-            + surface.orderedAskCards.count
         appMenuStore.open(
             items: buildAppMenuItems(),
             waiting: waiting,

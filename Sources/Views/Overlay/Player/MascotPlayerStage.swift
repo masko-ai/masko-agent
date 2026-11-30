@@ -30,11 +30,9 @@ final class MascotPlayerStageView: NSView, MascotPlayerPresenting {
     private struct Entry {
         let player: any MascotPlayerDriving
         let view: NSView
-        var retired = false
     }
 
     private var entries: [Entry] = []
-    private(set) var accessibilityName = "Mascot"
 
     init() {
         super.init(frame: .zero)
@@ -48,13 +46,6 @@ final class MascotPlayerStageView: NSView, MascotPlayerPresenting {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
     }
-
-    /// The player shown now.
-    var currentPlayer: (any MascotPlayerDriving)? {
-        entries.first(where: { !$0.view.isHidden })?.player
-    }
-
-    var livePlayerCount: Int { entries.count }
 
     func present(_ player: any MascotPlayerDriving, accessibilityName: String) {
         guard let maskoPlayer = player as? MaskoPlayer else { return }
@@ -114,9 +105,7 @@ final class MascotPlayerStageView: NSView, MascotPlayerPresenting {
             let entry = entries.remove(at: index)
             entry.view.removeFromSuperview()
             destroy(entry)
-            return
         }
-        entries[index].retired = true
     }
 
     /// The mascot panel closes (snooze, close, another engine): every
@@ -142,7 +131,6 @@ final class MascotPlayerStageView: NSView, MascotPlayerPresenting {
     }
 
     private func setName(_ name: String) {
-        accessibilityName = name
         setAccessibilityLabel(name)
     }
 
@@ -223,11 +211,6 @@ struct MascotPlayerOverlayView: View {
                 .onHover { isOver in
                     interactionObserver?.hoverChanged(isOver)
                 }
-
-            if displayState.isDebugVisible, let runtime = model.runtime {
-                MaskDebugOverlay(insets: runtime.debugMaskInsets)
-                    .allowsHitTesting(false)
-            }
 
             if resizeState.isResizeModeEnabled {
                 ResizeHandle()

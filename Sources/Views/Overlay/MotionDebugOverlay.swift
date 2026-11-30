@@ -31,8 +31,6 @@ final class MotionDebugOverlay {
         self.fit = fit
     }
 
-    var isShown: Bool { panel != nil }
-
     func show() {
         guard panel == nil else { return }
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

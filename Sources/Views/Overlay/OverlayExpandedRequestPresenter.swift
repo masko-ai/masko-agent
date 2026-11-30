@@ -5,7 +5,6 @@ import SwiftUI
 protocol OverlayExpandedRequestPanelPresenting: AnyObject {
     var isMovableByWindowBackground: Bool { get set }
     var appearance: NSAppearance? { get set }
-    var frame: NSRect { get }
     var nsPanel: NSPanel? { get }
 
     func setContent(_ content: AnyView)

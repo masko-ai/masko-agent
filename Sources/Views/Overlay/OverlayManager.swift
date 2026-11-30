@@ -141,13 +141,9 @@ final class OverlayManager {
         snoozeCoordinator?.isSnoozed ?? false
     }
 
-    var snoozeEndDate: Date? {
-        snoozeCoordinator?.snoozeEndDate
-    }
-
     private static let preferences = MascotOverlayPreferences()
     private let resizeState = MascotOverlayResizeState(preferences: OverlayManager.preferences)
-    private let displayState = MascotOverlayDisplayState(preferences: OverlayManager.preferences)
+    private let displayState = MascotOverlayDisplayState()
     var onSurfaceParticipationChanged: (() -> Void)? {
         get { displayState.onSurfaceParticipationChanged }
         set {
@@ -206,16 +202,8 @@ final class OverlayManager {
         requiredControlContext.controlInteractionSurface
     }
 
-    private var controlFocusSurface: ControlFocusSurface {
-        requiredControlContext.controlFocusSurface
-    }
-
     private var hotkeyManager: GlobalHotkeyManager {
         requiredControlContext.hotkeyManager
-    }
-
-    private var sessionSwitcherStore: SessionSwitcherStore {
-        requiredControlContext.sessionSwitcherStore
     }
 
     private var interactionObserver: MascotInteractionObserver? {
@@ -240,7 +228,6 @@ final class OverlayManager {
 
     private var activeNativeStatsFrame: NSRect? {
         guard isOverlayActive,
-              displayState.isStatsVisible,
               !displayState.isStatsAutoHidden else {
             return nil
         }
@@ -282,7 +269,6 @@ final class OverlayManager {
         }
         let coordinator = MascotOverlayMovementCoordinator(
             panel: { [weak self] in self?.panel },
-            runtime: { [weak self] in self?.currentRuntime },
             currentSizePixels: { [weak self] in self?.currentSizePixels ?? OverlaySize.medium.rawValue },
             savePosition: { [weak self] in
                 self?.saveMascotOrigin()
@@ -720,10 +706,6 @@ final class OverlayManager {
         motionDebugStorage?.show()
     }
 
-    func placeMascot(_ preference: MascotPlacementPreference, animated: Bool = true) {
-        ensureMovementCoordinator().placeMascot(preference, animated: animated)
-    }
-
     var currentSizePixels: Int {
         get {
             resizeState.sizePixels
@@ -988,10 +970,6 @@ extension OverlayManager: MascotHUDLayoutHost {
         ensureMovementCoordinator().syncAfterResize(side: side, origin: origin)
     }
 
-    func syncMascotDebugInsetsAfterResize() {
-        ensureMovementCoordinator().syncDebugInsetsAfterResize()
-    }
-
     /// Whole-point frames keep the panels from shimmering, and skipping an
     /// unchanged frame avoids a SwiftUI layout pass.
     private static func setPixelAlignedFrame(_ frame: NSRect, on panel: NSPanel, animated: Bool) {
@@ -1118,7 +1096,6 @@ extension OverlayManager: MascotLaunchSurface {
                 saved: MascotOverlayConstructionSpec.SavedPreferences(
                     sidePixels: sidePixels,
                     savedOrigin: origin,
-                    savedOpacity: Self.preferences.storedOpacity,
                     hasSavedOrigin: true
                 ),
                 screenFrame: panel.screen?.visibleFrame
@@ -1128,7 +1105,6 @@ extension OverlayManager: MascotLaunchSurface {
         let saved = MascotOverlayConstructionSpec.SavedPreferences(
             sidePixels: sidePixels,
             savedOrigin: Self.preferences.savedOrigin,
-            savedOpacity: Self.preferences.storedOpacity,
             hasSavedOrigin: Self.preferences.hasSavedOrigin
         )
         return MascotOverlayConstructionContext(
@@ -1150,10 +1126,6 @@ extension OverlayManager: MascotLaunchSurface {
         } else {
             teardown(clearConfig: false)
         }
-    }
-
-    func reassert() {
-        ensurePanelRoutingCoordinator().reassertPanels()
     }
 
     func commit(_ runtime: MascotLaunchCommit) {

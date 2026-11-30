@@ -75,12 +75,6 @@ enum MascotOverlayGeometry {
         )
     }
 
-    /// Ring line thickness, scaled to the ring then clamped so it is never
-    /// hairline-thin on a huge mascot nor chunky on a tiny one.
-    static func ringThickness(mascotSide: CGFloat) -> CGFloat {
-        min(max(ringDiameter(mascotSide: mascotSide) * 0.06, 10), 26)
-    }
-
     static func statsFrame(hostSize: CGSize, mascotSide: CGFloat, statsHeight: CGFloat = statsDefaultHeight) -> CGRect {
         let mascotTop = (hostSize.height + mascotSide) / 2
         return CGRect(
@@ -131,7 +125,6 @@ struct MascotOverlayHostView: View {
     /// session, so the ring keeps wrapping it instead of freezing at its
     /// build-time size. `MascotPanelBuilder` injects it.
     let resizeState: MascotOverlayResizeState
-    let debugSource: any MascotDebugHUDSource
     let controlInteractionSurface: ControlInteractionSurface
     let agentStatsChannel: AgentStatsDisplayChannel
     let controlFocusSurface: ControlFocusSurface
@@ -139,7 +132,6 @@ struct MascotOverlayHostView: View {
     let surfaceDecisionStore: MaskoSurfaceDecisionStore
 
     @Environment(MascotOverlayStore.self) private var store
-    @Environment(AppMenuStore.self) private var appMenuStore
 
     private var mascotSide: CGFloat { CGFloat(resizeState.sizePixels) }
     private var hostSide: CGFloat { MascotOverlayGeometry.hostSide(mascotSide: mascotSide) }
@@ -147,7 +139,6 @@ struct MascotOverlayHostView: View {
     var body: some View {
         ZStack {
             StatsHUDView(
-                debugSource: debugSource,
                 agentStatsChannel: agentStatsChannel,
                 controlFocusSurface: controlFocusSurface,
                 displayState: displayState,

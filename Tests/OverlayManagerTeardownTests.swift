@@ -18,7 +18,7 @@ final class OverlayManagerTeardownTests: XCTestCase {
     func testPreparePersistentConfigSetsCurrentConfigAndSavesIt() throws {
         let manager = OverlayManager()
 
-        let prepared = manager.preparePersistentConfig(makeConfig(name: "New Mascot"))
+        let prepared = manager.preparePersistentConfig(MascotFixtures.idleOnly(name: "New Mascot"))
 
         XCTAssertEqual(prepared.name, "New Mascot")
         XCTAssertEqual(manager.currentConfig?.name, "New Mascot")
@@ -29,7 +29,7 @@ final class OverlayManagerTeardownTests: XCTestCase {
 
     func testAccountChangeTeardownForgetsTheSavedMascot() {
         let manager = OverlayManager()
-        _ = manager.preparePersistentConfig(makeConfig(name: "Leaving"))
+        _ = manager.preparePersistentConfig(MascotFixtures.idleOnly(name: "Leaving"))
 
         manager.resetMascotStateForAccountChange()
 
@@ -37,35 +37,5 @@ final class OverlayManagerTeardownTests: XCTestCase {
         XCTAssertNil(manager.currentRuntime)
         XCTAssertFalse(manager.isOverlayActive)
         XCTAssertNil(MascotOverlayPreferences().overlayConfigData)
-    }
-
-    private func makeConfig(name: String) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1.0",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [
-                MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil),
-            ],
-            edges: [
-                MaskoAnimationEdge(
-                    id: "idle-loop",
-                    source: "idle",
-                    target: "idle",
-                    isLoop: true,
-                    duration: 1.0,
-                    conditions: nil,
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
-                ),
-            ],
-            inputs: nil,
-            physics: nil
-        )
     }
 }

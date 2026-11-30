@@ -81,10 +81,7 @@ final class MascotPanelBuilder {
 
         let mascotPanel = panelInstallCoordinator.install(
             content: mascotView(for: request, inputs: inputs),
-            spec: MascotOverlayPanelInstallCoordinator.Spec(
-                rect: mascotRect,
-                opacity: mascotSpec.mascotOpacity
-            )
+            spec: MascotOverlayPanelInstallCoordinator.Spec(rect: mascotRect)
         )
         hitTestSink.panel = mascotPanel
 
@@ -107,9 +104,7 @@ final class MascotPanelBuilder {
                 isMovableByWindowBackground: false,
                 parentPanel: mascotPanel,
                 beforeShow: { [weak permissionPanelLifecycleCoordinator = inputs.permissionPanelLifecycleCoordinator] _ in
-                    permissionPanelLifecycleCoordinator?.replaceHandlers(
-                        onActiveRequestsChanged: .repositionAndDismissResolvedExpandedRequest
-                    )
+                    permissionPanelLifecycleCoordinator?.replaceHandlers()
                 }
             )
         )
@@ -126,7 +121,6 @@ final class MascotPanelBuilder {
         let overlayHostPanel = Self.installOverlayHostPanel(
             mascotRect: mascotRect,
             mascotPanel: mascotPanel,
-            debugSource: runtime.runtime,
             inputs: inputs
         )
         // Right-click while the radial ring is open -> dismiss the ring and open
@@ -163,7 +157,6 @@ final class MascotPanelBuilder {
             activationId: activationId,
             mascotRect: mascotRect,
             panelSize: panelSize,
-            currentMascotSize: currentMascotSize,
             onPositionChanged: { origin in
                 displayState.updateMascotFacing(
                     origin: origin,
@@ -215,14 +208,10 @@ final class MascotPanelBuilder {
 
     /// The shared overlay host's content: the stats pill and whichever
     /// `aroundMascot` overlay is on top.
-    private static func makeHostContent(
-        debugSource: any MascotDebugHUDSource,
-        inputs: MascotPanelBuildInputs
-    ) -> some View {
+    private static func makeHostContent(inputs: MascotPanelBuildInputs) -> some View {
         let controlContext = inputs.controlContext
         return MascotOverlayHostView(
             resizeState: inputs.resizeState,
-            debugSource: debugSource,
             controlInteractionSurface: controlContext.controlInteractionSurface,
             agentStatsChannel: controlContext.agentStatsChannel,
             controlFocusSurface: controlContext.controlFocusSurface,
@@ -258,7 +247,6 @@ final class MascotPanelBuilder {
     private static func installOverlayHostPanel(
         mascotRect: NSRect,
         mascotPanel: OverlayPanel,
-        debugSource: any MascotDebugHUDSource,
         inputs: MascotPanelBuildInputs
     ) -> OverlayPanel {
         let controlContext = inputs.controlContext
@@ -266,7 +254,7 @@ final class MascotPanelBuilder {
         let displayState = inputs.displayState
         let rect = overlayHostRect(mascotRect: mascotRect)
         let panel = inputs.panelInstallCoordinator.install(
-            content: makeHostContent(debugSource: debugSource, inputs: inputs),
+            content: makeHostContent(inputs: inputs),
             spec: MascotOverlayPanelInstallCoordinator.Spec(
                 rect: rect,
                 isMovableByWindowBackground: false,
@@ -286,7 +274,6 @@ final class MascotPanelBuilder {
             guard let size = panel?.contentView?.bounds.size else { return false }
             let mascotSide = MascotOverlayGeometry.mascotSide(hostSize: size)
             if surfaceDecisionStore.isVisible(MascotOverlayDisplayState.statsSurfaceDefinition.id),
-               displayState.isStatsVisible,
                !displayState.isStatsAutoHidden,
                displayState.statsAutoHideOpacity > 0.01,
                MascotOverlayGeometry.statsFrame(hostSize: size, mascotSide: mascotSide).contains(point) {
@@ -365,7 +352,6 @@ final class MascotPanelBuilder {
             saved: MascotOverlayConstructionSpec.SavedPreferences(
                 sidePixels: Int(mascotRect.width),
                 savedOrigin: mascotRect.origin,
-                savedOpacity: Double(mascotPanel.alphaValue),
                 // The reused panel's own origin, never a default.
                 hasSavedOrigin: true
             ),
@@ -383,9 +369,7 @@ final class MascotPanelBuilder {
         permissionPanel.contentView = permissionController.view
         permissionPanel.contentViewController = permissionController
         permissionPanel.setFrame(panelSpec.permissionRect, display: true, animate: false)
-        inputs.permissionPanelLifecycleCoordinator.replaceHandlers(
-            onActiveRequestsChanged: .repositionAndDismissResolvedExpandedRequest
-        )
+        inputs.permissionPanelLifecycleCoordinator.replaceHandlers()
 
         // Rebuild reuses the panel set created by `build()`, which always
         // installs the shared overlay-host panel; refresh its content and
@@ -393,7 +377,7 @@ final class MascotPanelBuilder {
         // build installs it.)
         if let overlayHostPanel = panelSet.overlayHostPanel {
             let hostController = TransparentHostingController(
-                rootView: Self.makeHostContent(debugSource: runtime.runtime, inputs: inputs)
+                rootView: Self.makeHostContent(inputs: inputs)
             )
             hostController.sizingOptions = []
             overlayHostPanel.contentView = hostController.view

@@ -319,7 +319,7 @@ struct CodexSourceDedupTests {
             "JSONL PostCompact must pass through when it is the only compact exit signal"
         )
         #expect(sessionAfterRecovery?.phase == .running)
-        #expect(sessions.totalCompactCount == 0)
+        #expect(!sessions.activeSessions.contains { $0.phase == .compacting })
     }
 
     // MARK: - 2c. Interrupt JSONL Stop bypasses hook-served session dedup
@@ -398,7 +398,7 @@ struct CodexSourceDedupTests {
             "Interrupted JSONL Stop must pass through to recover a compacting session"
         )
         #expect(sessionAfterInterrupt?.phase == .idle)
-        #expect(sessions.totalCompactCount == 0)
+        #expect(!sessions.activeSessions.contains { $0.phase == .compacting })
     }
 
     // MARK: - 3. Events without a sessionId bypass all dedup paths

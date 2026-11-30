@@ -170,10 +170,6 @@ final class MascotInputChannel: MascotResolvedInputSink {
         }
     }
 
-    private func publishResolved(name: String, value: ConditionValue) {
-        publishResolved(name: name, value: value, metadata: [:])
-    }
-
     private func publishResolved(name: String, value: ConditionValue, metadata: [String: String]) {
         publish(MascotInput(
             stage: .resolved,

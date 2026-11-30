@@ -8,8 +8,6 @@ import os
 /// Usage:
 ///   PerfMonitor.shared.start()          // Call once at app launch
 ///   PerfMonitor.shared.track(.setFrame)  // Increment event counter
-///
-/// Reads live stats via `PerfMonitor.shared.snapshot()`
 @MainActor
 final class PerfMonitor {
     static let shared = PerfMonitor()
@@ -21,7 +19,6 @@ final class PerfMonitor {
         case setFrameOrigin = "setFrameOrigin"
         case syncPermissionPanel = "syncPermissionPanel"
         case viewBodyStatsHUD = "viewBody.StatsHUD"
-        case viewBodyDebugHUD = "viewBody.DebugHUD"
         case viewBodyStatsOverlay = "viewBody.StatsOverlay"
         case sessionWatcherCallback = "session.watcherCallback"
         case sessionChangedFile = "session.changedFile"
@@ -33,21 +30,7 @@ final class PerfMonitor {
         case connectorLeaseStartFailure = "connector.leaseStartFailure"
         case physicsUpdate = "physics.update"
         case savePosition = "overlay.savePosition"
-        case motionReading = "motion.reading"
-        case motionTiltInput = "motion.tiltInput"
         case videoCacheBatchPreparation = "videoCache.batchPreparation"
-        case videoPlayerLoad = "videoPlayer.load"
-    }
-
-    // MARK: - Snapshot (read-only stats for display)
-
-    struct Snapshot {
-        let countsPerSecond: [Event: Int]
-        let slowDurationsMs: [Event: Double]
-        let mainQueueDelayMs: Double   // longest main-queue response delay in current window
-        let memoryMB: Double            // RSS in MB
-        let livingAVPlayers: Int
-        let overlayAVPlayers: Int
     }
 
     enum AVPlayerOwner: String, CaseIterable {
@@ -59,18 +42,14 @@ final class PerfMonitor {
 
     private var counters: [Event: Int] = [:]
     private var previousCounters: [Event: Int] = [:]
-    private var ratesPerSecond: [Event: Int] = [:]
-    private var slowDurationsMs: [Event: Double] = [:]
-    private var latestSlowDurationsMs: [Event: Double] = [:]
 
     private var stallDetectionTimer: DispatchSourceTimer?
-    private var lastMainThreadPing: CFAbsoluteTime = 0
     private var worstMainQueueDelayMs: Double = 0
 
     private var reportTimer: Timer?
     private var isRunning = false
 
-    private(set) var livingAVPlayers: Int = 0
+    private var livingAVPlayers: Int = 0
     private var livingAVPlayersByOwner: [AVPlayerOwner: Int] = [:]
 
     // os_signpost for Instruments integration
@@ -89,9 +68,6 @@ final class PerfMonitor {
         for event in Event.allCases {
             counters[event] = 0
             previousCounters[event] = 0
-            ratesPerSecond[event] = 0
-            slowDurationsMs[event] = 0
-            latestSlowDurationsMs[event] = 0
         }
 
         startStallDetection()
@@ -125,7 +101,6 @@ final class PerfMonitor {
             os_signpost(.event, log: PerfMonitor.signpostLog, name: "slow_op",
                         "%{public}s took %.1fms", event.rawValue, elapsed)
             print("[PerfMonitor] SLOW: \(event.rawValue) took \(String(format: "%.1f", elapsed))ms (threshold: \(Int(threshold))ms)")
-            slowDurationsMs[event] = max(slowDurationsMs[event, default: 0], elapsed)
         }
         counters[event, default: 0] += 1
     }
@@ -146,19 +121,6 @@ final class PerfMonitor {
     func avPlayerDestroyed(owner: AVPlayerOwner = .other) {
         livingAVPlayers = max(0, livingAVPlayers - 1)
         livingAVPlayersByOwner[owner] = max(0, livingAVPlayersByOwner[owner, default: 0] - 1)
-    }
-
-    // MARK: - Snapshot
-
-    func snapshot() -> Snapshot {
-        Snapshot(
-            countsPerSecond: ratesPerSecond,
-            slowDurationsMs: latestSlowDurationsMs,
-            mainQueueDelayMs: worstMainQueueDelayMs,
-            memoryMB: currentMemoryMB(),
-            livingAVPlayers: livingAVPlayers,
-            overlayAVPlayers: livingAVPlayersByOwner[.mascotPlayer, default: 0]
-        )
     }
 
     // MARK: - Main Thread Stall Detection
@@ -211,7 +173,6 @@ final class PerfMonitor {
             let current = counters[event, default: 0]
             let previous = previousCounters[event, default: 0]
             let rate = current - previous
-            ratesPerSecond[event] = rate
             previousCounters[event] = current
 
             // Warn on hot paths
@@ -220,19 +181,13 @@ final class PerfMonitor {
                 print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <5)")
             case .savePosition where rate > 10:
                 print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <10)")
-            case .motionReading where rate > 35,
-                 .motionTiltInput where rate > 35:
-                print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <=35)")
-            case .viewBodyStatsHUD, .viewBodyDebugHUD, .viewBodyStatsOverlay:
+            case .viewBodyStatsHUD, .viewBodyStatsOverlay:
                 if rate > 5 {
                     print("[PerfMonitor] WARNING: \(event.rawValue) at \(rate)/sec (target: <5)")
                 }
             default: break
             }
         }
-        latestSlowDurationsMs = slowDurationsMs
-        for event in Event.allCases { slowDurationsMs[event] = 0 }
-
         // Reset worst stall for next window
         let mainQueueDelay = worstMainQueueDelayMs
         if mainQueueDelay > 100 {
@@ -278,27 +233,6 @@ enum PerfProbe {
         Task { @MainActor in
             PerfMonitor.shared.recordDuration(event, elapsed: 0, threshold: .infinity)
         }
-    }
-
-    @discardableResult
-    static func measure(_ event: PerfMonitor.Event, threshold: Double = 16, _ block: () -> Void) -> Double {
-        let start = CFAbsoluteTimeGetCurrent()
-        block()
-        let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
-        record(event, elapsed: elapsed, threshold: threshold)
-        return elapsed
-    }
-
-    static func measureReturning<T>(
-        _ event: PerfMonitor.Event,
-        threshold: Double = 16,
-        _ block: () -> T
-    ) -> T {
-        let start = CFAbsoluteTimeGetCurrent()
-        let result = block()
-        let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
-        record(event, elapsed: elapsed, threshold: threshold)
-        return result
     }
 
     static func record(_ event: PerfMonitor.Event, elapsed: Double, threshold: Double = 16) {

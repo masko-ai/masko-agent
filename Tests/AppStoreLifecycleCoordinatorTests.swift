@@ -9,7 +9,6 @@ final class AppStoreLifecycleCoordinatorTests: XCTestCase {
         let workspaceCenter = NotificationCenter()
         var currentDate = Date(timeIntervalSince1970: 1_000)
         let coordinator = AppStoreLifecycleCoordinator(
-            authNotificationCenter: NotificationCenter(),
             workspaceNotificationCenter: workspaceCenter,
             appNotificationCenter: NotificationCenter(),
             now: { currentDate }
@@ -51,7 +50,6 @@ final class AppStoreLifecycleCoordinatorTests: XCTestCase {
     func testForegroundReconcileDoesNotRetryHotkeyWhenGateIsClosed() async throws {
         let workspaceCenter = NotificationCenter()
         let coordinator = AppStoreLifecycleCoordinator(
-            authNotificationCenter: NotificationCenter(),
             workspaceNotificationCenter: workspaceCenter,
             appNotificationCenter: NotificationCenter(),
             now: { Date(timeIntervalSince1970: 1_000) }
@@ -76,7 +74,6 @@ final class AppStoreLifecycleCoordinatorTests: XCTestCase {
     func testTerminationObserverRoutesStop() async throws {
         let appCenter = NotificationCenter()
         let coordinator = AppStoreLifecycleCoordinator(
-            authNotificationCenter: NotificationCenter(),
             workspaceNotificationCenter: NotificationCenter(),
             appNotificationCenter: appCenter
         )
@@ -93,11 +90,9 @@ final class AppStoreLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testStopRemovesObservers() async throws {
-        let authCenter = NotificationCenter()
         let workspaceCenter = NotificationCenter()
         let appCenter = NotificationCenter()
         let coordinator = AppStoreLifecycleCoordinator(
-            authNotificationCenter: authCenter,
             workspaceNotificationCenter: workspaceCenter,
             appNotificationCenter: appCenter
         )
@@ -115,18 +110,10 @@ final class AppStoreLifecycleCoordinatorTests: XCTestCase {
 
         coordinator.stop()
 
-        authCenter.post(name: .authDidSignIn, object: nil)
-        authCenter.post(name: .authDidSignOut, object: nil)
         workspaceCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
         appCenter.post(name: NSApplication.willTerminateNotification, object: nil)
         await drainMainActor()
 
         XCTAssertEqual(callbackCount, 0)
-    }
-
-    private func drainMainActor() async {
-        await Task.yield()
-        try? await Task.sleep(nanoseconds: 20_000_000)
-        await Task.yield()
     }
 }

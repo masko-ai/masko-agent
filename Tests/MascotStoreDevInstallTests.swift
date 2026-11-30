@@ -21,7 +21,7 @@ final class MascotStoreDevInstallTests: XCTestCase {
         LocalStorage.save([SavedMascot](), to: "mascots.json")
         let store = MascotStore()
 
-        let saved = store.addOrUpdateFromDev(config: config(name: "Watermelon Axolotl"), slug: "Watermelon Axolotl")
+        let saved = store.addOrUpdateFromDev(config: MascotFixtures.emptyConfig(name: "Watermelon Axolotl"), slug: "Watermelon Axolotl")
 
         XCTAssertEqual(saved.templateSlug, "dev:watermelon-axolotl")
         XCTAssertNil(saved.listingId)
@@ -38,7 +38,7 @@ final class MascotStoreDevInstallTests: XCTestCase {
         let store = MascotStore()
 
         let saved = store.addOrUpdateFromDev(
-            config: config(
+            config: MascotFixtures.emptyConfig(
                 name: "Facing Mascot",
                 presentation: MascotPresentationConfig(naturalFacing: .right)
             ),
@@ -52,12 +52,12 @@ final class MascotStoreDevInstallTests: XCTestCase {
     }
 
     func testReinstallingDevSlugReplacesOnlyMatchingDevMascot() {
-        let marketplace = savedMascot(name: "Watermelon Axolotl", slug: "watermelon-axolotl", listingId: "listing-1")
+        let marketplace = MascotFixtures.savedMascot(name: "Watermelon Axolotl", slug: "watermelon-axolotl", listingId: "listing-1")
         LocalStorage.save([marketplace], to: "mascots.json")
         let store = MascotStore()
 
-        _ = store.addOrUpdateFromDev(config: config(name: "Watermelon Axolotl"), slug: "Watermelon Axolotl")
-        _ = store.addOrUpdateFromDev(config: config(name: "Watermelon Axolotl Updated"), slug: "Watermelon Axolotl")
+        _ = store.addOrUpdateFromDev(config: MascotFixtures.emptyConfig(name: "Watermelon Axolotl"), slug: "Watermelon Axolotl")
+        _ = store.addOrUpdateFromDev(config: MascotFixtures.emptyConfig(name: "Watermelon Axolotl Updated"), slug: "Watermelon Axolotl")
 
         XCTAssertEqual(store.mascots.count, 2)
         XCTAssertEqual(store.mascots.first?.name, "Watermelon Axolotl Updated")
@@ -67,10 +67,10 @@ final class MascotStoreDevInstallTests: XCTestCase {
 
     func testRemoveOneDevMascotLeavesOtherMascots() {
         LocalStorage.save([
-            savedMascot(name: "Marketplace Same Name", slug: "same-name", listingId: "listing-1"),
-            savedMascot(name: "Dev One", slug: "dev:one"),
-            savedMascot(name: "Dev Two", slug: "dev:two"),
-            savedMascot(name: "Community", slug: "community")
+            MascotFixtures.savedMascot(name: "Marketplace Same Name", slug: "same-name", listingId: "listing-1"),
+            MascotFixtures.savedMascot(name: "Dev One", slug: "dev:one"),
+            MascotFixtures.savedMascot(name: "Dev Two", slug: "dev:two"),
+            MascotFixtures.savedMascot(name: "Community", slug: "community")
         ], to: "mascots.json")
         let store = MascotStore()
 
@@ -82,10 +82,10 @@ final class MascotStoreDevInstallTests: XCTestCase {
 
     func testRemoveAllDevMascotsLeavesMarketplaceMascots() {
         LocalStorage.save([
-            savedMascot(name: "Marketplace", slug: "watermelon-axolotl", listingId: "listing-1"),
-            savedMascot(name: "Dev One", slug: "dev:one"),
-            savedMascot(name: "Dev Two", slug: "dev:two"),
-            savedMascot(name: "Community", slug: "community")
+            MascotFixtures.savedMascot(name: "Marketplace", slug: "watermelon-axolotl", listingId: "listing-1"),
+            MascotFixtures.savedMascot(name: "Dev One", slug: "dev:one"),
+            MascotFixtures.savedMascot(name: "Dev Two", slug: "dev:two"),
+            MascotFixtures.savedMascot(name: "Community", slug: "community")
         ], to: "mascots.json")
         let store = MascotStore()
 
@@ -97,50 +97,15 @@ final class MascotStoreDevInstallTests: XCTestCase {
 
     func testStorePrunesLegacyLocalMascotsOnLoad() {
         LocalStorage.save([
-            savedMascot(name: "Marketplace", slug: "marketplace", listingId: "listing-1"),
-            savedMascot(name: "Dev One", slug: "dev:one"),
-            savedMascot(name: "Bundled", slug: "masko"),
-            savedMascot(name: "Community", slug: "community"),
-            savedMascot(name: "Raw Push", slug: nil)
+            MascotFixtures.savedMascot(name: "Marketplace", slug: "marketplace", listingId: "listing-1"),
+            MascotFixtures.savedMascot(name: "Dev One", slug: "dev:one"),
+            MascotFixtures.savedMascot(name: "Bundled", slug: "masko"),
+            MascotFixtures.savedMascot(name: "Community", slug: "community"),
+            MascotFixtures.savedMascot(name: "Raw Push", slug: nil)
         ], to: "mascots.json")
 
         let store = MascotStore()
 
         XCTAssertEqual(Set(store.mascots.compactMap(\.templateSlug)), ["marketplace", "dev:one"])
-    }
-
-    private func savedMascot(
-        name: String,
-        slug: String?,
-        listingId: String? = nil
-    ) -> SavedMascot {
-        SavedMascot(
-            id: UUID(),
-            name: name,
-            config: config(name: name),
-            addedAt: Date(),
-            templateSlug: slug,
-            listingId: listingId,
-            mascotVersion: listingId == nil ? nil : 7,
-            marketplaceReleaseContentHash: listingId == nil ? nil : "hash",
-            previewVideoUrl: listingId == nil ? nil : "https://example.com/preview.mp4"
-        )
-    }
-
-    private func config(
-        name: String,
-        presentation: MascotPresentationConfig? = nil
-    ) -> MaskoAnimationConfig {
-        MaskoAnimationConfig(
-            version: "1",
-            name: name,
-            initialNode: "idle",
-            autoPlay: true,
-            nodes: [MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil)],
-            edges: [],
-            inputs: nil,
-            physics: nil,
-            presentation: presentation
-        )
     }
 }

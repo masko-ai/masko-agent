@@ -37,17 +37,12 @@ final class MascotConfigUpgraderTests: XCTestCase {
                         MaskoAnimationCondition(input: "mouseOver", value: .bool(true)),
                         MaskoAnimationCondition(input: "hitGround", value: .bool(true)),
                     ]],
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
             ],
             inputs: [
                 MaskoAnimationInput(name: "clicked", type: "trigger", defaultValue: .bool(false), system: true),
-            ],
-            physics: nil
+            ]
         )
 
         XCTAssertTrue(MascotConfigUpgrader.needsUpgrade(config))
@@ -86,11 +81,7 @@ final class MascotConfigUpgraderTests: XCTestCase {
                     conditionGroups: [[
                         MaskoAnimationCondition(input: "behavior::interact", value: .bool(false)),
                     ]],
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
             ],
             inputs: [
@@ -100,8 +91,7 @@ final class MascotConfigUpgraderTests: XCTestCase {
                     defaultValue: .bool(false),
                     system: true
                 ),
-            ],
-            physics: nil
+            ]
         )
 
         XCTAssertTrue(MascotConfigUpgrader.needsUpgrade(config))
@@ -130,18 +120,12 @@ final class MascotConfigUpgraderTests: XCTestCase {
                         MaskoAnimationCondition(input: "agent::isWorking", value: .bool(true)),
                         MaskoAnimationCondition(input: "nodeTime", op: ">=", value: .number(5000)),
                     ],
-                    conditionGroups: nil,
-                    videos: MaskoAnimationVideos(webm: nil, hevc: nil),
-                    priority: nil,
-                    speed: nil,
-                    sound: nil,
-                    movement: nil
+                    videos: MaskoAnimationVideos(webm: nil, hevc: nil)
                 ),
             ],
             inputs: [
                 MaskoAnimationInput(name: "clicked", type: "trigger", defaultValue: .bool(false), system: true),
-            ],
-            physics: nil
+            ]
         )
         let stored = SavedMascot(
             id: UUID(),
@@ -182,9 +166,7 @@ final class MascotConfigUpgraderTests: XCTestCase {
                 initialNode: "idle",
                 autoPlay: true,
                 nodes: [MaskoAnimationNode(id: "idle", name: "Idle", transparentThumbnailUrl: nil)],
-                edges: [],
-                inputs: nil,
-                physics: nil
+                edges: []
             ),
             addedAt: Date(),
             templateSlug: "legacy-marketplace",

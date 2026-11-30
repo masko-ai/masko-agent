@@ -239,7 +239,6 @@ struct HermesIntegrationTests {
             tokenCurrent: true
         )
 
-        #expect(status.hasLocalFootprint)
         #expect(!status.hasPluginFootprint)
         #expect(!status.canRepairExistingInstall)
     }

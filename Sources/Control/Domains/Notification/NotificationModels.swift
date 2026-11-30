@@ -19,14 +19,8 @@ enum NotificationKind: String, Codable, CaseIterable, Sendable {
 
 enum NotificationCategory: String, Codable, CaseIterable, Sendable {
     case permissionRequest = "permission_request"
-    case idleAlert         = "idle_alert"
     case elicitationDialog = "elicitation_dialog"
-    case sessionLifecycle  = "session_lifecycle"
     case taskCompleted     = "task_completed"
-    case toolFailed        = "tool_failed"
-    case generationComplete = "generation_complete"
-    case generationFailed   = "generation_failed"
-    case auth
     case system
     case pluginNotification = "plugin_notification"
 }
@@ -39,27 +33,14 @@ enum ResolutionOutcome: String, Codable, Sendable {
     case pending, allowed, denied, expired, unknown
 }
 
-struct NotificationCounts: Equatable, Sendable {
-    var pendingTotal: Int = 0
-    var activeRequests: Int = 0
-    var activeElicitations: Int = 0
-    var unread: Int = 0
-    var activeBySource: [String: Int] = [:]
-    var unreadBySource: [String: Int] = [:]
-}
-
 // MARK: - Payloads
 
 enum PayloadType {
     // Claude Code
     static let claudePermission  = "claude.permission"
     static let claudeElicitation = "claude.elicitation"
-    static let claudeInfo        = "claude.info"
     // Plugin generic
-    static let ask   = "ask"
     static let toast = "toast"
-    // System / internal
-    static let system = "system"
 }
 
 struct ClaudePermissionPayload: Codable, Equatable, Sendable {
@@ -79,39 +60,8 @@ struct ClaudeElicitationPayload: Codable, Equatable, Sendable {
     var promptText: String
 }
 
-/// Catch-all for passive Claude notifications - task complete, session
-/// start/end, idle alert, tool failed, pre-compact. The semantic distinction
-/// lives in the row's `category` column.
-struct ClaudeInfoPayload: Codable, Equatable, Sendable {
-    var sessionId: String?
-    var projectName: String?
-    var assistantName: String?
-    var detail: String?
-}
-
-struct AskOption: Codable, Equatable, Sendable, Identifiable {
-    var id: String { label }
-    var label: String
-    var description: String?
-}
-
-struct AskPayload: Codable, Equatable, Sendable {
-    var pluginId: String
-    var capabilityId: String?
-    var title: String
-    var body: String?
-    var options: [AskOption]
-    var allowTextInput: Bool
-}
-
 struct ToastPayload: Codable, Equatable, Sendable {
     var pluginId: String
-    var title: String
-    var body: String?
-}
-
-struct SystemPayload: Codable, Equatable, Sendable {
-    var sourceLabel: String
     var title: String
     var body: String?
 }
@@ -144,12 +94,6 @@ struct NotificationMessage: Identifiable, Codable, Equatable, Sendable {
     /// Opaque Codable bytes, decoded by the registered renderer for
     /// `payloadType`.
     var payload: Data?
-
-    func isPending(at now: Date = Date()) -> Bool {
-        guard resolution == .pending, archivedAt == nil else { return false }
-        if let until = snoozedUntil, until > now { return false }
-        return true
-    }
 
     func decode<T: Decodable>(_ type: T.Type = T.self) -> T? {
         guard let payload else { return nil }

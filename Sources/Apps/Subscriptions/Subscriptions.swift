@@ -24,12 +24,6 @@ struct MascotInputSubscription: Hashable, Sendable {
         self.stage = stage
         self.name = name
     }
-
-    /// Placeholder token for tests/no-op contexts. Passing it to
-    /// `unsubscribe(_:)` is safely a no-op.
-    static func placeholder(stage: MascotInputStage? = nil, name: String? = nil) -> MascotInputSubscription {
-        MascotInputSubscription(stage: stage, name: name)
-    }
 }
 // MARK: - ConnectorSubscription
 
@@ -44,10 +38,5 @@ struct ConnectorSubscription: Hashable, Sendable {
     init(connectorId: String, id: UUID = UUID()) {
         self.connectorId = connectorId
         self.id = id
-    }
-
-    /// Placeholder token for tests/no-op contexts.
-    static func placeholder(connectorId: String) -> ConnectorSubscription {
-        ConnectorSubscription(connectorId: connectorId)
     }
 }

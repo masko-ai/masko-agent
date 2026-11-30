@@ -16,6 +16,13 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
         directory = nil
     }
 
+    private var file: URL { directory.appendingPathComponent("timeline.jsonl") }
+
+    /// A recording timeline that writes to `file`.
+    private func makeTimeline() -> MaskoDeveloperTimeline {
+        MaskoDeveloperTimeline(configuration: .init(enabled: true, directory: directory, fileURL: file))
+    }
+
     func testCanonicalEnvelopePreservesOrderingAndCausality() throws {
         let file = directory.appendingPathComponent("timeline.jsonl")
         var uptime = 100.0
@@ -68,12 +75,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
     }
 
     func testSensitiveDetailsAreRedactedBeforeSerialization() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
 
         _ = timeline.emit(
             .mediaPreparationEvent,
@@ -327,12 +329,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
     }
 
     func testMediaPreparationRequestIsPrivacySafeAndJoinsGraphToCacheOperation() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let remoteURL = URL(
             string: "https://private.example.test/ko/working.mov?signature=secret"
         )!
@@ -378,12 +375,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testArbitrationVerdictsKeepTheSurfacePresentationIdentity() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let participant = MaskoSurfaceParticipant(
             id: "host.card",
             frame: NSRect(x: 420, y: 300, width: 160, height: 160),
@@ -421,12 +413,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testHostProjectionVerdictUsesOriginatingSurfaceLifecycleIdentity() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let lifecycle = MaskoSurfaceLifecycleIdentity(
             appId: "status-app",
             surfaceId: "masko.status",
@@ -461,12 +448,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testSharedRendererSelectionTracksEveryReservedSurfacePresentation() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let surface = MascotSpeechSurface()
         let lowPriority = MaskoSurfaceLifecycleIdentity(
             appId: "first-app",
@@ -523,12 +505,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testCommandLifecycleUsesOneTrace() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let route = MaskoSurfaceCommandRoute(
             surfaceID: "water:reminder",
             keyboardPolicy: .passive,
@@ -556,12 +533,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testMascotAdmissionAndVerdictKeepRequestAndAppIdentity() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let delivery = MascotInputChannel(
             publish: { _ in },
             supportsInput: { $0 == "action::drinkWater" }
@@ -605,12 +577,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testMascotVerdictChangesWhenStableWinnerIdentityChangesSemantics() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let arbiter = MascotInputArbiter(publish: { _ in })
         let changed = MascotRequestedInput(
             id: "stable-request",
@@ -654,12 +621,7 @@ final class MaskoDeveloperTimelineTests: XCTestCase {
 
     @MainActor
     func testMascotVerdictChangesWhenSuppressedRequestChangesSemantics() throws {
-        let file = directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: directory,
-            fileURL: file
-        ))
+        let timeline = makeTimeline()
         let arbiter = MascotInputArbiter(publish: { _ in })
         let changedSuppressed = MascotRequestedInput(
             id: "suppressed-request",

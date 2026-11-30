@@ -4,10 +4,8 @@ import AppKit
 protocol MascotOverlayPanelPresenting: AnyObject {
     var appearance: NSAppearance? { get set }
     var level: NSWindow.Level { get set }
-    var alphaValue: CGFloat { get set }
 
     func orderFrontRegardless()
-    func orderOut(_ sender: Any?)
     func close()
 }
 

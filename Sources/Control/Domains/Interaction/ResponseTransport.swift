@@ -10,8 +10,6 @@ enum ResponseCapability {
     case updatedInput
     /// Can send "always allow" permission rules
     case updatedPermissions
-    /// Can send a named choice + optional text (plugin asks)
-    case namedChoice
     /// Fallback: can only focus the terminal window
     case openTerminal
 }
@@ -28,10 +26,6 @@ protocol ResponseTransport: AnyObject {
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any])
     /// Send allow with "always allow" permission rules (Claude).
     func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]])
-    /// Send a named choice from a plugin-ask. `label` is the option the
-    /// user picked (nil if they entered free text only); `text` is any
-    /// free-text input they provided.
-    func sendChoice(label: String?, text: String?)
     /// Cancel/close the transport.
     func cancel()
     /// Monitor for remote close (agent answered from terminal).
@@ -77,17 +71,6 @@ extension ResponseTransport {
             sendDecision(.deny)
         } else {
             cancel()
-        }
-    }
-
-    /// Default no-op so existing Claude transports don't need to implement
-    /// this method. Plugin-aware transports override it.
-    func sendChoice(label: String?, text: String?) {
-        // Fall back to decision semantics for Claude-shaped transports.
-        if let label, label.lowercased() == "deny" {
-            sendDecision(.deny)
-        } else {
-            sendDecision(.allow)
         }
     }
 }

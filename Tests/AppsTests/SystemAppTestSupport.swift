@@ -14,15 +14,6 @@ final class AppSpy {
         let dedupeKey: String?
     }
 
-    struct SpeechRequest: Equatable {
-        let text: String
-        let priority: Double
-        let mode: MascotInputMode
-        let ttl: TimeInterval?
-        let linkedBehavior: MascotBehaviorFamily?
-        let dedupeKey: String?
-    }
-
     struct ActionRequest: Equatable {
         let name: String
         let priority: Double
@@ -36,7 +27,6 @@ final class AppSpy {
     var clearedInputIds: [String] = []
     var clearedBehaviorKeys: [String] = []
     var actionRequests: [ActionRequest] = []
-    var speechRequests: [SpeechRequest] = []
 }
 
 @MainActor
@@ -67,17 +57,6 @@ func makeContext(
                     mode: inputLifetime,
                     routingPolicy: routingPolicy,
                     ttl: ttl,
-                    dedupeKey: dedupeKey
-                ))
-                return UUID().uuidString
-            },
-            speech: { text, priority, mode, ttl, _, linkedBehavior, dedupeKey in
-                spy.speechRequests.append(AppSpy.SpeechRequest(
-                    text: text,
-                    priority: priority,
-                    mode: mode,
-                    ttl: ttl,
-                    linkedBehavior: linkedBehavior,
                     dedupeKey: dedupeKey
                 ))
                 return UUID().uuidString
@@ -124,4 +103,30 @@ func makeContext(
         haptics: .noop,
         agent: .noop
     )
+}
+
+/// An event bus over a sandboxed notification store and an empty session
+/// store. The caller cleans up the sandbox.
+@MainActor
+func makeTestBus() -> (EventBus, TestSandbox) {
+    let sandbox = TestSandbox()
+    let notifications = NotificationStore(storageDirectory: sandbox.directory)
+    let sessions = SessionStore()
+    let bus = ControlSurfaceTestFactory.eventBus(notifications: notifications, sessions: sessions)
+    return (bus, sandbox)
+}
+
+/// Keeps the newest value and metadata of every resolved input on a bus.
+@MainActor
+final class BusResolvedInputRecorder {
+    private(set) var latest: [String: ConditionValue] = [:]
+    private(set) var metadata: [String: [String: String]] = [:]
+
+    init(_ bus: EventBus) {
+        bus.subscribe(stage: .resolved, name: nil) { [self] input in
+            guard let value = input.value else { return }
+            latest[input.name] = value
+            metadata[input.name] = input.metadata
+        }
+    }
 }

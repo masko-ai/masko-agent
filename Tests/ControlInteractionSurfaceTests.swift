@@ -21,13 +21,11 @@ final class ControlInteractionSurfaceTests: XCTestCase {
         sandbox = nil
     }
 
-    func testPluginAskDeclaresInteractionSurfaceParticipation() throws {
+    func testActiveRequestDeclaresInteractionSurfaceParticipation() throws {
         XCTAssertTrue(surface.surfaceParticipations.isEmpty)
 
-        _ = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "Yes", description: nil)],
+        _ = try XCTUnwrap(store.controlInteractionChannel.add(
+            event: EventFactory.makePermission(),
             transport: MockResponseTransport()
         ))
 
@@ -111,7 +109,6 @@ final class ControlInteractionSurfaceTests: XCTestCase {
         let cards = surface.activeRequestCards
 
         XCTAssertEqual(cards.map(\.id), [second, first])
-        XCTAssertEqual(cards.map(\.kind), [.activeRequest, .activeRequest])
         XCTAssertEqual(cards.first?.state.toolName, "Read")
         XCTAssertFalse(cards.first?.content.fullToolInputText.isEmpty ?? false)
         XCTAssertEqual(cards.first?.sessionId, "second-session")
@@ -125,50 +122,6 @@ final class ControlInteractionSurfaceTests: XCTestCase {
         let topVisible = try XCTUnwrap(surface.topVisibleRequestCard)
         XCTAssertEqual(topVisible.id, second)
         XCTAssertEqual(topVisible.sessionId, "second-session")
-    }
-
-    func testAskCardsProjectHudReadModel() throws {
-        let first = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "calendar",
-            title: "Move meeting?",
-            options: [AskOption(label: "Yes", description: nil)],
-            transport: MockResponseTransport()
-        ))
-        let second = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "mail",
-            title: "Send reply?",
-            options: [AskOption(label: "Send", description: nil)],
-            transport: MockResponseTransport()
-        ))
-
-        store.collapseInteraction(id: first)
-
-        let cards = surface.orderedAskCards
-
-        XCTAssertEqual(cards.map(\.id), [first, second])
-        XCTAssertEqual(cards.map(\.kind), [.pluginAsk, .pluginAsk])
-        XCTAssertEqual(cards.first?.state.requestStyle, .question)
-        XCTAssertEqual(cards.first?.content.questions.first?.question, "Move meeting?")
-        XCTAssertEqual(cards.first?.isCollapsed, true)
-        XCTAssertEqual(cards.first?.isShortcutTarget, false)
-        XCTAssertEqual(cards.last?.isShortcutTarget, true)
-        XCTAssertFalse(cards.contains { $0.supportsBulkResolve })
-
-        let firstCard = try XCTUnwrap(surface.askCard(for: first))
-        XCTAssertEqual(firstCard.id, first)
-        XCTAssertEqual(firstCard.kind, .pluginAsk)
-        XCTAssertEqual(firstCard.notification.title, "Move meeting?")
-        XCTAssertEqual(firstCard.content.questions.first?.question, "Move meeting?")
-        XCTAssertEqual(firstCard.isCollapsed, true)
-        XCTAssertEqual(firstCard.isShortcutTarget, false)
-
-        let secondCard = try XCTUnwrap(surface.askCard(for: second))
-        XCTAssertEqual(secondCard.id, second)
-        XCTAssertEqual(secondCard.isShortcutTarget, true)
-        XCTAssertTrue(surface.hasAsk(interactionId: first))
-        XCTAssertTrue(surface.hasAsk(interactionId: second))
-        XCTAssertNil(surface.askCard(for: UUID()))
-        XCTAssertFalse(surface.hasAsk(interactionId: UUID()))
     }
 
     func testDismissTopRequestDeniesOverlayCapablePermission() async throws {
@@ -340,62 +293,4 @@ final class ControlInteractionSurfaceTests: XCTestCase {
         XCTAssertEqual(firstResolvedRequestIds, [event.id])
         XCTAssertEqual(secondResolvedRequestIds, [event.id])
     }
-
-    func testSubmitAskAnswerRoutesMatchingOptionAsChoice() async throws {
-        let transport = ChoiceResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "Yes", description: nil)],
-            transport: transport
-        ))
-
-        surface.submitAskAnswer(interactionId: id, rawAnswer: "Yes")
-        await Task.yield()
-
-        XCTAssertEqual(transport.choiceCalls.count, 1)
-        XCTAssertEqual(transport.choiceCalls.first?.label, "Yes")
-        XCTAssertNil(transport.choiceCalls.first?.text)
-    }
-
-    func testSubmitAskAnswerRoutesUnknownAnswerAsText() async throws {
-        let transport = ChoiceResponseTransport()
-        let id = try XCTUnwrap(store.controlInteractionChannel.addAsk(
-            pluginId: "test.plugin",
-            title: "Pick",
-            options: [AskOption(label: "Yes", description: nil)],
-            transport: transport
-        ))
-
-        surface.submitAskAnswer(interactionId: id, rawAnswer: "free form")
-        await Task.yield()
-
-        XCTAssertEqual(transport.choiceCalls.count, 1)
-        XCTAssertNil(transport.choiceCalls.first?.label)
-        XCTAssertEqual(transport.choiceCalls.first?.text, "free form")
-    }
-}
-
-@MainActor
-private final class ChoiceResponseTransport: @preconcurrency ResponseTransport {
-    var capabilities: Set<ResponseCapability> = [.namedChoice]
-    nonisolated var isAlive: Bool { true }
-
-    var choiceCalls: [(label: String?, text: String?)] = []
-
-    nonisolated func sendDecision(_ decision: PermissionDecision) {}
-
-    nonisolated func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {}
-
-    nonisolated func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {}
-
-    nonisolated func sendChoice(label: String?, text: String?) {
-        Task { @MainActor in
-            self.choiceCalls.append((label: label, text: text))
-        }
-    }
-
-    nonisolated func cancel() {}
-
-    nonisolated func onRemoteClose(_ handler: @escaping () -> Void) {}
 }

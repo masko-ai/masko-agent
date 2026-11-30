@@ -71,7 +71,7 @@ final class MascotTimeline {
         let cache = VideoCache(
             cacheDir: FileManager.default.temporaryDirectory
                 .appendingPathComponent("mascot-timeline-\(UUID().uuidString)"),
-            downloader: TimelineNoDownloads(),
+            downloader: OfflineVideoDownloader(),
             validateVideo: { _ in true }
         )
         let prepared = MascotPlayableDelivery(
@@ -204,15 +204,5 @@ final class MascotTimeline {
             options: MascotOverlayInputOptions()
         )
         mark("frame:\(evaluationInputName)")
-    }
-}
-
-private struct TimelineNoDownloads: VideoDownloading {
-    func download(
-        from url: URL,
-        to stagingURL: URL,
-        progress: @escaping @Sendable (Int64, Int64?) -> Void
-    ) async throws -> VideoDownloadResponse {
-        throw URLError(.notConnectedToInternet)
     }
 }

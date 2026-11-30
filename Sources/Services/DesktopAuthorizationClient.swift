@@ -195,26 +195,12 @@ struct DesktopAuthorizationClient {
         deviceId: String,
         apiKey: String
     ) async throws -> DesktopAuthorizationRedemption {
-        guard let url = URL(string: "\(baseURL)/api/desktop/authorizations/redeem") else {
-            throw DesktopAuthorizationClientError.invalidResponse
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        DesktopRequestAuthentication.apply(
-            to: &request,
-            credential: apiKey,
-            deviceId: deviceId
+        let data = try await post(
+            "/api/desktop/authorizations/redeem",
+            body: try JSONEncoder().encode(DesktopAuthorizationRedemptionPayload(code: code, deviceId: deviceId)),
+            deviceId: deviceId,
+            apiKey: apiKey
         )
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(
-            DesktopAuthorizationRedemptionPayload(
-                code: code,
-                deviceId: deviceId
-            )
-        )
-
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
         do {
             return try JSONDecoder().decode(DesktopAuthorizationRedemption.self, from: data)
         } catch {
@@ -230,24 +216,12 @@ struct DesktopAuthorizationClient {
         let encodedId = authorizationId.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed
         ) ?? authorizationId
-        guard let url = URL(
-            string: "\(baseURL)/api/desktop/authorizations/\(encodedId)/complete"
-        ) else {
-            throw DesktopAuthorizationClientError.invalidResponse
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        DesktopRequestAuthentication.apply(
-            to: &request,
-            credential: apiKey,
-            deviceId: deviceId
+        _ = try await post(
+            "/api/desktop/authorizations/\(encodedId)/complete",
+            body: try JSONSerialization.data(withJSONObject: ["device_id": deviceId]),
+            deviceId: deviceId,
+            apiKey: apiKey
         )
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "device_id": deviceId,
-        ])
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
     }
 
     func synchronizeInstalledMascots(
@@ -255,22 +229,32 @@ struct DesktopAuthorizationClient {
         deviceId: String,
         apiKey: String
     ) async throws {
-        guard let url = URL(string: "\(baseURL)/api/desktop/mascot-installations") else {
+        _ = try await post(
+            "/api/desktop/mascot-installations",
+            body: try JSONEncoder().encode(DesktopMascotInventoryPayload(deviceId: deviceId, mascots: mascots)),
+            deviceId: deviceId,
+            apiKey: apiKey
+        )
+    }
+
+    /// POSTs a JSON body as this device and returns the checked response body.
+    private func post(
+        _ path: String,
+        body: @autoclosure () throws -> Data,
+        deviceId: String,
+        apiKey: String
+    ) async throws -> Data {
+        guard let url = URL(string: "\(baseURL)\(path)") else {
             throw DesktopAuthorizationClientError.invalidResponse
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        DesktopRequestAuthentication.apply(
-            to: &request,
-            credential: apiKey,
-            deviceId: deviceId
-        )
+        DesktopRequestAuthentication.apply(to: &request, credential: apiKey, deviceId: deviceId)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(
-            DesktopMascotInventoryPayload(deviceId: deviceId, mascots: mascots)
-        )
+        request.httpBody = try body()
         let (data, response) = try await session.data(for: request)
         try validate(response: response, data: data)
+        return data
     }
 
     private func validate(response: URLResponse, data: Data) throws {

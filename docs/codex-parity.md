@@ -1,7 +1,7 @@
 # Codex Parity Status
 
 Codex hook support is documented in local source comments as landing through
-openai/codex#17563. masko-desktop treats hooks as the primary ingestion path
+openai/codex#17563. Masko Agent treats hooks as the primary ingestion path
 and keeps JSONL tailing as a fallback for older or missed Codex events.
 
 ## Completed

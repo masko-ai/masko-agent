@@ -73,17 +73,8 @@ final class MascotSpeechSurface {
         return request.id
     }
 
-    func clear(id: String) {
-        requestsById.removeValue(forKey: id)
-        resolve()
-    }
-
-    func clear(source: String, dedupeKey: String? = nil) {
-        requestsById = requestsById.filter { _, request in
-            if request.source != source { return true }
-            if let dedupeKey { return request.dedupeKey != dedupeKey }
-            return false
-        }
+    func clear(source: String) {
+        requestsById = requestsById.filter { _, request in request.source != source }
         resolve()
     }
 

@@ -8,7 +8,7 @@ import Foundation
 //   - Compatibility backend for Control channels while live runtime state
 //     moves into registries and surfaces.
 //
-// Views bind to `pending`, `history`, `unread`, `counts` via `@Observable`.
+// Views bind to `pending`, `history`, `unread` via `@Observable`.
 // After any mutation, `reload()` re-reads from SQLite and assigns those
 // snapshots. Cheap (3 indexed SELECTs) and trivially understandable - no
 // ValueObservation, no Combine, no coalescing.
@@ -19,17 +19,16 @@ import Foundation
 
 @Observable
 @MainActor
-final class NotificationStore: InteractionChannelBackend, InteractionResolutionBackend, InteractionLifecycleBackend, NotificationChannelBackend {
+final class NotificationStore {
 
     // MARK: Published snapshots (SwiftUI binds here)
 
     private(set) var pending: [NotificationMessage] = []
     private(set) var history: [NotificationMessage] = []
     private(set) var unread: Int = 0
-    private(set) var counts: NotificationCounts = NotificationCounts()
 
     /// Bumped on every successful `reload()`. Views that fetch extra data
-    /// beyond what `pending`/`history`/`counts` expose (e.g. the 500-row
+    /// beyond what `pending`/`history` expose (e.g. the 500-row
     /// Approvals history) can bind `.task(id:)` to this to re-run on any
     /// store mutation - including archive of an already-resolved row,
     /// which doesn't change any count.
@@ -133,26 +132,13 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
         reload()
     }
 
-
-    // MARK: Ingest (called by NotificationChannel for passive events)
-
-    func persistPassiveNotification(_ request: PassiveNotificationRequest) {
-        save(request.message)
-        reload()
-
-        if request.shouldSweepOrphanedPending {
-            sweepOrphanedPending()
-        }
-    }
-
     /// Mark every pending row without a live transport as `.unknown`.
     /// Safe to call any time: live transports are preserved because they
-    /// still appear in the `transports` map. Asks are skipped since they
-    /// have their own `asks` dict and never live in `transports`.
+    /// still appear in the `transports` map.
     private func sweepOrphanedPending() {
         let liveIds = activeInteractions.activeTransportIDs
         do {
-            let pending = try repository.activePendingRowsExcludingAsks()
+            let pending = try repository.activePendingRows()
             var changed = false
             for row in pending where !liveIds.contains(row.id) {
                 update(id: row.id) {
@@ -247,60 +233,11 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
         interactionResolutionChannel.activeInteractionRemoteClosed(id: id)
     }
 
-    // MARK: Plugin ask (bidirectional prompt, no AgentEvent)
-    //
-    // Path for Masko app asks without a custom styleId. Persists a row
-    // with styleId = "plugin.ask", keeps the live transport in memory,
-    // and blocks until the user picks an option or text via
-    // `resolveAsk`. Zero Claude Code vocabulary anywhere.
-
-    func persistPluginAsk(_ creation: PluginAskCreation, transport: ResponseTransport) {
-        activeInteractions.insertAsk(
-            id: creation.id,
-            pluginId: creation.pluginId,
-            transport: transport,
-            receivedAt: creation.message.createdAt,
-            payload: creation.payload,
-            message: creation.message
-        )
-
-        save(creation.message)
-        reload()
-
-        emitActiveInteractionContentChanged()
-
-        print("[masko-agent] Plugin ask added: \(creation.pluginId) title=\(creation.title) options=\(creation.optionsCount)")
-    }
-
-    func pluginAskRemoteClosed(id: UUID) {
-        interactionResolutionChannel.cancelAsk(id: id)
-    }
-
-    var activeAskDisplays: [AskInteractionDisplay] {
-        activeInteractions.orderedAsks().map { $0.display }
-    }
-
-    var activeAskIds: [UUID] {
-        activeInteractions.orderedAsks().map(\.id)
-    }
-
-    var firstActiveAskId: UUID? {
-        activeInteractions.orderedAsks().first?.id
-    }
-
-    func activeAskExecution(for id: UUID) -> AskInteractionExecution? {
-        activeInteractions.askState(for: id)?.execution
-    }
-
-    func activeAskDisplay(for id: UUID) -> AskInteractionDisplay? {
-        activeInteractions.askState(for: id)?.display
-    }
-
-    var activeRequestDisplays: [ActiveInteractionDisplay] {
+    var activeInteractionDisplays: [ActiveInteractionDisplay] {
         pending.compactMap { activeRequestDisplay(for: $0.id, notification: $0) }
     }
 
-    func activeRequestDisplay(for id: UUID) -> ActiveInteractionDisplay? {
+    func activeInteractionDisplay(for id: UUID) -> ActiveInteractionDisplay? {
         guard let message = pending.first(where: { $0.id == id }) else { return nil }
         return activeRequestDisplay(for: id, notification: message)
     }
@@ -350,10 +287,6 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
         activeInteractions.entry(for: id)?.execution
     }
 
-    func activeInteractionIDsForSession(_ sessionId: String) -> [UUID] {
-        activeInteractions.matchingIDsForSession(sessionId)
-    }
-
     func activeInteractionIDsForAgent(sessionId: String, agentId: String?) -> [UUID] {
         activeInteractions.matchingIDsForAgent(sessionId: sessionId, agentId: agentId)
     }
@@ -380,10 +313,6 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
 
     func removeActiveInteractionRuntimeState(for id: UUID) {
         activeInteractions.removeRuntimeState(for: id)
-    }
-
-    func removeAskExecution(for id: UUID) -> AskInteractionExecution? {
-        activeInteractions.removeAsk(id: id)?.execution
     }
 
     func removeCollapsedInteraction(id: UUID) {
@@ -441,23 +370,6 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
         activeInteractions.interactionState(for: id)
     }
 
-    // MARK: Mark read / clear
-
-    func markAsRead(_ id: UUID) {
-        update(id: id) { $0.isRead = true; $0.readAt = $0.readAt ?? Date() }
-        reload()
-    }
-    func markAllAsRead() {
-        try? repository.markAllAsRead()
-        reload()
-    }
-    /// Archive every resolved row. Keeps pending rows so open agent
-    /// sessions aren't orphaned. Matches legacy `clearAll` semantics.
-    func clearAll() {
-        try? repository.archiveResolvedRows()
-        reload()
-    }
-
     // MARK: Query helpers
 
     func totalCount() -> Int {
@@ -481,7 +393,6 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
             self.pending = snapshots.pending
             self.history = snapshots.history
             self.unread = snapshots.unread
-            self.counts = snapshots.counts
             self.reloadGeneration &+= 1
         } catch {
             print("[NotificationStore] reload error: \(error)")
@@ -533,21 +444,12 @@ final class NotificationStore: InteractionChannelBackend, InteractionResolutionB
     /// sign-in/sign-out, resolve and drop the live transports before rebinding
     /// so approvals from the previous account cannot leak into the next setup.
     private func resetActiveInteractionRuntimeForStorageBoundary() {
-        let shutdownDrain = activeInteractions.drainForShutdown()
-        for id in shutdownDrain.askIDs {
-            update(id: id) {
-                $0.resolution = .unknown
-                $0.isActive = false
-                $0.resolvedAt = Date()
-                $0.isRead = true
-                $0.readAt = $0.readAt ?? Date()
-            }
-        }
-        for id in shutdownDrain.activeTransportIDs {
+        let drainedIDs = activeInteractions.drainForShutdown()
+        for id in drainedIDs {
             update(id: id) { $0.resolution = .unknown; $0.isActive = false; $0.resolvedAt = Date() }
         }
         collapsed.removeAll()
-        if !shutdownDrain.isEmpty {
+        if !drainedIDs.isEmpty {
             reload()
             emitActiveInteractionContentChanged()
         }

@@ -8,10 +8,8 @@ struct OverlayPresentationSurfaceTests {
     @Test("presentation surface groups overlay panel actions behind one port")
     func presentationSurfaceGroupsPanelActions() {
         let surface = PresentationSurfaceSpy()
-        let askId = UUID()
 
         surface.showExpandedPermission()
-        surface.showExpandedAsk(id: askId)
         surface.showSessionSwitcher()
         surface.updateSessionSwitcher()
         surface.dismissSessionSwitcher()
@@ -19,7 +17,6 @@ struct OverlayPresentationSurfaceTests {
 
         #expect(surface.actions == [
             "showExpandedPermission",
-            "showExpandedAsk:\(askId.uuidString)",
             "showSessionSwitcher",
             "updateSessionSwitcher",
             "dismissSessionSwitcher",
@@ -35,10 +32,6 @@ private final class PresentationSurfaceSpy: OverlayPresentationSurface {
 
     func showExpandedPermission() {
         actions.append("showExpandedPermission")
-    }
-
-    func showExpandedAsk(id: UUID) {
-        actions.append("showExpandedAsk:\(id.uuidString)")
     }
 
     func showSessionSwitcher() {

@@ -210,7 +210,6 @@ final class AuthService {
         sessionGeneration &+= 1
         print("[AuthService] signed in as \(userEmail ?? "?")")
         AnalyticsService.shared.linkToUser(userId: session.userId)
-        NotificationCenter.default.post(name: .authDidSignIn, object: nil)
         return true
     }
 
@@ -335,7 +334,6 @@ final class AuthService {
         UserDefaults.app.removeObject(forKey: UDKeys.name)
         UserDefaults.app.removeObject(forKey: UDKeys.userId)
         AnalyticsService.shared.unlinkUser()
-        NotificationCenter.default.post(name: .authDidSignOut, object: nil)
         return true
     }
 
@@ -668,12 +666,4 @@ private extension Data {
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
     }
-}
-
-extension Notification.Name {
-    /// Fired after a validated Desktop session is committed locally.
-    static let authDidSignIn = Notification.Name("masko.auth.didSignIn")
-    /// Fired when the stored session is cleared (the server rejected it at
-    /// launch).
-    static let authDidSignOut = Notification.Name("masko.auth.didSignOut")
 }

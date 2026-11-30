@@ -123,17 +123,9 @@ final class VideoCacheEvictionTests: XCTestCase {
                         target: "idle",
                         isLoop: true,
                         duration: 1,
-                        conditions: nil,
-                        conditionGroups: nil,
-                        videos: MaskoAnimationVideos(webm: webm, hevc: hevc),
-                        priority: nil,
-                        speed: nil,
-                        sound: nil,
-                        movement: nil
+                        videos: MaskoAnimationVideos(webm: webm, hevc: hevc)
                     ),
-                ],
-                inputs: nil,
-                physics: nil
+                ]
             ),
             addedAt: Date(),
             templateSlug: "ko",

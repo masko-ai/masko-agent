@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class ControlSessionSurfaceTests: XCTestCase {
     func testActiveSessionsLeaveEndedSessionsOut() {
-        let reader = SurfaceSessionReader()
+        let reader = FakeSessionReader()
         reader.sessions = [
             AgentSession(
                 id: "active",
@@ -31,7 +31,7 @@ final class ControlSessionSurfaceTests: XCTestCase {
     }
 
     func testActiveSessionSwitcherItemsExposeOnlySwitcherReadModel() {
-        let reader = SurfaceSessionReader()
+        let reader = FakeSessionReader()
         let timestamp = Date(timeIntervalSince1970: 10)
         reader.sessions = [
             AgentSession(
@@ -73,26 +73,5 @@ final class ControlSessionSurfaceTests: XCTestCase {
                 lastEventAt: nil
             )
         ])
-    }
-}
-
-@MainActor
-private final class SurfaceSessionReader: ControlSessionReading {
-    var sessions: [AgentSession] = []
-
-    var activeSessions: [AgentSession] {
-        sessions.filter { $0.status == .active }
-    }
-
-    var runningSessions: [AgentSession] {
-        activeSessions.filter { $0.phase == .running }
-    }
-
-    var totalActiveSubagents: Int {
-        activeSessions.reduce(0) { $0 + $1.activeSubagentCount }
-    }
-
-    var totalCompactCount: Int {
-        activeSessions.filter { $0.phase == .compacting }.count
     }
 }

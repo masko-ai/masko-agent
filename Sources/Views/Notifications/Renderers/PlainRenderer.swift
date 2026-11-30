@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Passive title + body notification. The simplest shape — any source can use it.
-/// No actions, no icon, no CTA. For richer passive shapes use `CardRenderer`.
+/// No actions, no icon, no CTA.
 ///
 /// Draws on the Canson toast panel (dark context): white title, muted-white body.
 struct PlainRenderer: View {

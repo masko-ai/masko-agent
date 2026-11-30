@@ -30,11 +30,6 @@ final class ControlInteractionSurface {
         ]
     )
     private nonisolated static let interactionPriority: Double = 85
-    enum ExpansionTarget: Equatable {
-        case activeRequest
-        case ask(UUID)
-    }
-
     struct ToastFocusTarget: Equatable {
         let toastId: UUID
         let sessionId: String
@@ -49,13 +44,7 @@ final class ControlInteractionSurface {
     }
 
     struct InteractionCard: Identifiable {
-        enum Kind {
-            case activeRequest
-            case pluginAsk
-        }
-
         let id: UUID
-        let kind: Kind
         let notification: NotificationMessage
         let state: InteractionDisplayState
         let content: InteractionDisplayContent
@@ -64,11 +53,11 @@ final class ControlInteractionSurface {
         let isShortcutTarget: Bool
 
         var supportsBulkResolve: Bool {
-            kind == .activeRequest && state.supportsPermissionResponse
+            state.supportsPermissionResponse
         }
     }
 
-    private let readModel: any ControlInteractionReading
+    private let readModel: NotificationStore
     private let actionRouter: InteractionActionRouter
     private let lifecycleEvents: ControlInteractionLifecycleEvents
     private let notificationChannel: NotificationChannel
@@ -77,7 +66,7 @@ final class ControlInteractionSurface {
     private(set) var presentationRevision = 0
 
     init(
-        readModel: any ControlInteractionReading,
+        readModel: NotificationStore,
         actionRouter: InteractionActionRouter,
         lifecycleEvents: ControlInteractionLifecycleEvents,
         notificationChannel: NotificationChannel
@@ -135,28 +124,19 @@ final class ControlInteractionSurface {
         }
     }
 
-    var orderedAskCards: [InteractionCard] {
-        let displays = readModel.orderedAskDisplays
-        let shortcutTargetId = displays.first { !readModel.collapsedIDs.contains($0.id) }?.id
-        return displays.map { display in
-            askCard(for: display, shortcutTargetId: shortcutTargetId)
-        }
-    }
-
     var activeRequestCards: [InteractionCard] {
         let displays = readModel.activeInteractionDisplays
-        let firstNonCollapsedId = displays.first { !readModel.collapsedIDs.contains($0.id) }?.id
+        let firstNonCollapsedId = displays.first { !readModel.collapsed.contains($0.id) }?.id
         let firstCollapsedId: UUID? = firstNonCollapsedId == nil ? displays.first?.id : nil
 
         return Array(displays.map { display in
             InteractionCard(
                 id: display.id,
-                kind: .activeRequest,
                 notification: display.notification,
                 state: display.state,
                 content: display.content,
                 sessionId: display.sessionId,
-                isCollapsed: readModel.collapsedIDs.contains(display.id),
+                isCollapsed: readModel.collapsed.contains(display.id),
                 isShortcutTarget: display.id == firstNonCollapsedId || display.id == firstCollapsedId
             )
         }
@@ -164,12 +144,11 @@ final class ControlInteractionSurface {
     }
 
     var topVisibleRequestCard: InteractionCard? {
-        guard let display = readModel.activeInteractionDisplays.first(where: { !readModel.collapsedIDs.contains($0.id) }) else {
+        guard let display = readModel.activeInteractionDisplays.first(where: { !readModel.collapsed.contains($0.id) }) else {
             return nil
         }
         return InteractionCard(
             id: display.id,
-            kind: .activeRequest,
             notification: display.notification,
             state: display.state,
             content: display.content,
@@ -186,7 +165,6 @@ final class ControlInteractionSurface {
     var surfaceParticipations: [MaskoSurfaceParticipation] {
         let toasts = readModel.orderedToastEntries
         let hasVisibleRequests = !readModel.activeInteractionDisplays.isEmpty
-            || !readModel.orderedAskDisplays.isEmpty
         toastSelectionTracker.record(
             candidates: toasts.compactMap(\.lifecycleIdentity),
             selectedPresentationIds: Set(
@@ -256,33 +234,18 @@ final class ControlInteractionSurface {
         lifecycleEvents.remove(token)
     }
 
-    func askCard(for id: UUID) -> InteractionCard? {
-        let displays = readModel.orderedAskDisplays
-        guard let display = displays.first(where: { $0.id == id }) else { return nil }
-        let shortcutTargetId = displays.first { !readModel.collapsedIDs.contains($0.id) }?.id
-        return askCard(for: display, shortcutTargetId: shortcutTargetId)
-    }
-
-    func hasAsk(interactionId: UUID) -> Bool {
-        readModel.orderedAskDisplays.contains { $0.id == interactionId }
-    }
-
     func isCollapsed(_ id: UUID) -> Bool {
-        readModel.collapsedIDs.contains(id)
+        readModel.collapsed.contains(id)
     }
 
     func interactionState(for id: UUID) -> RequestInteractionState {
         readModel.interactionState(for: id)
     }
 
-    func topExpansionTarget() -> ExpansionTarget? {
-        if readModel.activeInteractionDisplays.first(where: { !readModel.collapsedIDs.contains($0.id) }) != nil {
-            return .activeRequest
-        }
-        if let askId = readModel.orderedAskDisplays.first?.id {
-            return .ask(askId)
-        }
-        return nil
+    /// Whether a request card is showing uncollapsed, so it can open in the
+    /// expanded panel.
+    var hasExpandableRequest: Bool {
+        readModel.activeInteractionDisplays.contains { !readModel.collapsed.contains($0.id) }
     }
 
     func topFocusableRequestId() -> UUID? {
@@ -315,12 +278,6 @@ final class ControlInteractionSurface {
             actionRouter.collapse(interactionId: requestId)
         } else if let requestId = readModel.firstActiveRequestId {
             actionRouter.expand(interactionId: requestId)
-        } else if let askId = readModel.firstAskId {
-            if readModel.collapsedIDs.contains(askId) {
-                actionRouter.expand(interactionId: askId)
-            } else {
-                actionRouter.collapse(interactionId: askId)
-            }
         }
     }
 
@@ -356,33 +313,8 @@ final class ControlInteractionSurface {
         lifecycleEvents.emitRequestTextInputFocus()
     }
 
-    func cancelAsk(interactionId: UUID) {
-        actionRouter.cancelAsk(interactionId: interactionId)
-    }
-
-    func submitAskChoice(interactionId: UUID, choice: String?, text: String?) {
-        actionRouter.submitAskChoice(interactionId: interactionId, choice: choice, text: text)
-    }
-
-    func submitAskAnswer(interactionId: UUID, rawAnswer: String) {
-        actionRouter.submitAskAnswer(interactionId: interactionId, rawAnswer: rawAnswer)
-    }
-
     func resolveAll(decision: PermissionDecision) {
         actionRouter.resolveAll(decision: decision)
-    }
-
-    private func askCard(for display: AskInteractionDisplay, shortcutTargetId: UUID?) -> InteractionCard {
-        InteractionCard(
-            id: display.id,
-            kind: .pluginAsk,
-            notification: display.notification,
-            state: display.state,
-            content: display.content,
-            sessionId: nil,
-            isCollapsed: readModel.collapsedIDs.contains(display.id),
-            isShortcutTarget: display.id == shortcutTargetId
-        )
     }
 }
 

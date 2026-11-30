@@ -457,12 +457,6 @@ final class AppStoreEnvironmentInputCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(bus.subscriptions.count, 1)
     }
-
-    private func drainMainActor() async {
-        await Task.yield()
-        try? await Task.sleep(nanoseconds: 20_000_000)
-        await Task.yield()
-    }
 }
 
 @MainActor
@@ -557,8 +551,6 @@ private final class FakeMascotOverlayRuntimeSurface: MascotOverlayRuntimeSurface
     private(set) var routingPolicies: [MascotRoutingPolicy?] = []
     private(set) var payloads: [MascotBehaviorPayload?] = []
     private(set) var options: [MascotOverlayInputOptions] = []
-
-    func handleEventTrigger(_ trigger: MascotRuntimeEventTrigger) {}
 
     func setMascotInput(
         name: String,

@@ -375,7 +375,6 @@ struct MascotDeliveryDocument {
 /// Names the player gives the person (rules.md 3.5) and the Mac's own facts.
 enum MascotPlayerInputNames {
     static let click = "action::click"
-    static let pointerHover = "behavior::pointerHover"
     static let isGrounded = "physics::isGrounded"
 }
 

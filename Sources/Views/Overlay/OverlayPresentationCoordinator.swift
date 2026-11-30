@@ -65,8 +65,7 @@ final class OverlayPresentationCoordinator: OverlayPresentationSurface {
 
     func dismissIfExpandedRequestResolved(activeRequestIds: Set<UUID>) {
         guard let expandedRequestId,
-              !activeRequestIds.contains(expandedRequestId),
-              !controlInteractionSurface.hasAsk(interactionId: expandedRequestId) else { return }
+              !activeRequestIds.contains(expandedRequestId) else { return }
         dismissExpandedRequest()
     }
 
@@ -143,67 +142,6 @@ final class OverlayPresentationCoordinator: OverlayPresentationSurface {
         expandedRequestId = permissionId
         host.surfaceParticipationChanged()
         print("[masko-agent] Expanded permission panel shown")
-    }
-
-    func showExpandedAsk(id: UUID) {
-        if expandedPresenter.isPresented {
-            dismissExpandedRequest()
-            return
-        }
-
-        guard let card = controlInteractionSurface.askCard(for: id),
-              let host else { return }
-
-        let askId = card.id
-        let view = RequestContentView(
-            state: card.state,
-            content: card.content,
-            mode: .expanded,
-            onDecision: { [weak self] decision in
-                guard decision == .deny else { return }
-                self?.controlInteractionSurface.cancelAsk(interactionId: askId)
-            },
-            onAnswers: { [weak self] answers in
-                let answer = answers.values.first ?? ""
-                self?.controlInteractionSurface.submitAskAnswer(interactionId: askId, rawAnswer: answer)
-                self?.dismissExpandedRequest()
-            },
-            onFeedback: { _ in },
-            onAllowWithPermissions: { _ in },
-            onLater: { [weak self] in
-                self?.dismissExpandedRequest()
-                self?.controlInteractionSurface.collapse(interactionId: askId)
-            },
-            onDismiss: { [weak self] in
-                self?.dismissExpandedRequest()
-                self?.controlInteractionSurface.cancelAsk(interactionId: askId)
-            },
-            onToggleMode: { [weak self] in
-                self?.dismissExpandedRequest()
-            },
-            onFocus: {},
-            onRequestTextInputFocus: { [weak self] in
-                self?.controlInteractionSurface.requestTextInputFocus()
-            },
-            interactionState: controlInteractionSurface.interactionState(for: askId),
-            projectName: nil
-        )
-        .environment(hotkeyManager)
-
-        expandedPresenter.present(
-            content: AnyView(view),
-            visibleFrame: host.presentationHostVisibleFrame,
-            delegateWindow: { [weak host] panel in host?.delegatePresentationWindow(panel) }
-        )
-        surfaceRehostingStore.setRehosted(
-            true,
-            surfaceID: ControlInteractionSurface.interactionSurfaceDefinition.id
-        )
-        wireExpandedPanelKeyboard()
-
-        expandedRequestId = askId
-        host.surfaceParticipationChanged()
-        print("[masko-agent] Expanded ask panel shown")
     }
 
     private func wireExpandedPanelKeyboard() {

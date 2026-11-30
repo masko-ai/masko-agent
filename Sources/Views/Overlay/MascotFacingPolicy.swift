@@ -4,7 +4,6 @@ import Foundation
 struct MascotFacingPolicy {
     static let defaultMidpointDeadZone: CGFloat = 12
 
-    var isFaceScreenCenterEnabled = true
     var midpointDeadZone: CGFloat = Self.defaultMidpointDeadZone
 
     func mirroredState(
@@ -14,7 +13,6 @@ struct MascotFacingPolicy {
         fallbackScreenFrame: NSRect?,
         previousMirrored: Bool
     ) -> Bool {
-        guard isFaceScreenCenterEnabled else { return false }
         guard naturalFacing != .neutral, mascotFrame.width > 0, mascotFrame.height > 0 else {
             return false
         }

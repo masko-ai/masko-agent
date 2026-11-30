@@ -11,7 +11,6 @@ extension SessionStore: AppStoreSessionPhaseObserving {}
 final class AppStoreHotkeySyncCoordinator {
     struct OverlayCallbacks {
         var showExpandedRequest: () -> Void
-        var showExpandedAsk: (UUID) -> Void
         var showSessionSwitcher: () -> Void
         var updateSessionSwitcher: () -> Void
         var dismissSessionSwitcher: () -> Void
@@ -21,7 +20,6 @@ final class AppStoreHotkeySyncCoordinator {
 
         static let noop = OverlayCallbacks(
             showExpandedRequest: {},
-            showExpandedAsk: { _ in },
             showSessionSwitcher: {},
             updateSessionSwitcher: {},
             dismissSessionSwitcher: {},
@@ -33,7 +31,6 @@ final class AppStoreHotkeySyncCoordinator {
         var hotkeyCallbacks: ControlHotkeyRouter.OverlayCallbacks {
             ControlHotkeyRouter.OverlayCallbacks(
                 showExpandedRequest: showExpandedRequest,
-                showExpandedAsk: showExpandedAsk,
                 showSessionSwitcher: showSessionSwitcher,
                 updateSessionSwitcher: updateSessionSwitcher,
                 dismissSessionSwitcher: dismissSessionSwitcher,
@@ -43,10 +40,8 @@ final class AppStoreHotkeySyncCoordinator {
     }
 
     private let hotkeyManager: GlobalHotkeyManager
-    private let sessionSwitcherStore: SessionSwitcherStore
     private let sessionSurface: ControlSessionSurface
     private let interactionSurface: ControlInteractionSurface
-    private let focusSurface: ControlFocusSurface
     private let sessionPhases: any AppStoreSessionPhaseObserving
     private let mascotRuntimeSurface: () -> (any MascotOverlayRuntimeSurface)?
     private let callbacks: OverlayCallbacks
@@ -66,10 +61,8 @@ final class AppStoreHotkeySyncCoordinator {
         callbacks: OverlayCallbacks = .noop
     ) {
         self.hotkeyManager = hotkeyManager
-        self.sessionSwitcherStore = sessionSwitcherStore
         self.sessionSurface = sessionSurface
         self.interactionSurface = interactionSurface
-        self.focusSurface = focusSurface
         self.sessionPhases = sessionPhases
         self.mascotRuntimeSurface = mascotRuntimeSurface
         self.callbacks = callbacks

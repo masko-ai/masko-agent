@@ -4,12 +4,10 @@ import XCTest
 
 @MainActor
 final class CodexSessionMonitorTests: XCTestCase {
+    private let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
 
-    func testStartBootstrapsRecentExistingFile() async throws {
-        let root = try makeTempSessionsRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
+    /// Where Codex keeps `sessionId`'s rollout under `root`, with its day folder made.
+    private func makeRolloutURL(in root: URL) throws -> URL {
         let fileURL = root
             .appendingPathComponent("2026")
             .appendingPathComponent("03")
@@ -19,6 +17,14 @@ final class CodexSessionMonitorTests: XCTestCase {
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        return fileURL
+    }
+
+    func testStartBootstrapsRecentExistingFile() async throws {
+        let root = try makeTempSessionsRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_bootstrap"}}"#,
@@ -49,16 +55,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_permission","arguments":"{\"cmd\":\"git push\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"Need network\"}"}}"#,
@@ -84,16 +81,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_bootstrap"}}"#,
@@ -126,16 +114,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_finished"}}"#,
@@ -162,16 +141,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_finished"}}"#,
@@ -203,16 +173,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_bootstrap"}}"#,
@@ -242,7 +203,6 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let dayDir = root
             .appendingPathComponent("2026")
             .appendingPathComponent("03")
@@ -290,16 +250,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"vscode","originator":"Codex Desktop"}}"#,
         ], to: fileURL)
@@ -331,16 +282,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
         try writeLines([
             #"{"type":"session_meta","payload":{"id":"019cd686-3b91-78a1-9356-21b475548352","cwd":"/Users/test/project","source":"cli","originator":"codex_cli_rs"}}"#,
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn_recent"}}"#,
@@ -366,16 +308,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
 
         let watcher = ManualSessionFileWatcher()
         let monitor = CodexSessionMonitor(rootURL: root, watcherFactory: { _ in watcher })
@@ -413,16 +346,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
 
         let watcher = ManualSessionFileWatcher()
         let monitor = CodexSessionMonitor(rootURL: root, watcherFactory: { _ in watcher })
@@ -453,16 +377,7 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
-        let fileURL = root
-            .appendingPathComponent("2026")
-            .appendingPathComponent("03")
-            .appendingPathComponent("14")
-            .appendingPathComponent("rollout-2026-03-14T01-24-49-\(sessionId).jsonl")
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let fileURL = try makeRolloutURL(in: root)
 
         let watcher = ManualSessionFileWatcher()
         let monitor = CodexSessionMonitor(rootURL: root, watcherFactory: { _ in watcher })
@@ -491,7 +406,6 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let fileURL = root
             .appendingPathComponent("2026")
             .appendingPathComponent("03")
@@ -533,7 +447,6 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let fileURL = root
             .appendingPathComponent("2026")
             .appendingPathComponent("03")
@@ -578,7 +491,6 @@ final class CodexSessionMonitorTests: XCTestCase {
         let root = try makeTempSessionsRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let sessionId = "019cd686-3b91-78a1-9356-21b475548352"
         let fileURL = root
             .appendingPathComponent("2026")
             .appendingPathComponent("03")
