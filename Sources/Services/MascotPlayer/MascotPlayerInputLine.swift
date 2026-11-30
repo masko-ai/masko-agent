@@ -42,8 +42,13 @@ extension MaskoPlayer: MascotPlayerDriving {}
 ///   person's slap and tilt, which the Mac sends as facts besides their boop
 ///   and fall. Every other call goes without it: the player starts the
 ///   person stopping (letting go, the pointer leaving) at once by itself.
+/// - A pulse that leaves the frames before the first frame never fires: its
+///   queued fire is dropped and its requests end at the first frame.
+/// - A fire the player never answers is given up after `fireAnswerLimit`,
+///   so its name can fire again (invariant I13).
 ///
-/// Performance: a few dictionary operations per resolved frame; no timers.
+/// Performance: a few dictionary operations per resolved frame; no timers
+/// (a stale fire is found when its name turns on again).
 @MainActor
 final class MascotPlayerInputLine {
     static let notSent: Set<String> = [
@@ -98,12 +103,23 @@ final class MascotPlayerInputLine {
     let speedInputs: Set<String>
     var onCall: ((Call) -> Void)?
 
+    /// How long a sent fire waits for `reactionDone` before the line gives
+    /// it up. The arbiter stops holding the request after the same time.
+    static let fireAnswerLimit: TimeInterval = MascotInputArbiter.reactionHoldLimit
+
+    /// The clock, replaced in tests.
+    var now: () -> Date = Date.init
+
     private var on: [String: OnState] = [:]
     /// Fires the player has not reported done, with the requests that asked
     /// for them. The arbiter keeps those requests until `reactionDone`.
     private var pendingFires: [String: Set<String>] = [:]
+    /// When each pending fire reached the player (none while queued).
+    private var fireSentAt: [String: Date] = [:]
     private var started = false
-    private var queuedFires: [(name: String, instant: Bool)] = []
+    /// `fromFrame`: a pulse of the arbiter's frames, as opposed to a click or
+    /// a fact, so it is dropped when the frames turn it off before the start.
+    private var queuedFires: [(name: String, instant: Bool, fromFrame: Bool)] = []
     private var queuedFacts: [String: ConditionValue] = [:]
     private var queuedFactOrder: [String] = []
     private var speedFactor: Double?
@@ -146,11 +162,11 @@ final class MascotPlayerInputLine {
                 switch on[update.name] {
                 case nil:
                     on[update.name] = .fired
-                    fire(update.name, requestId: update.requestId, instant: instant)
+                    fire(update.name, requestId: update.requestId, instant: instant, fromFrame: true)
                 case .fired:
                     // Still on: the same fire. A new request riding it is
                     // ended with it.
-                    if let requestId = update.requestId, pendingFires[update.name] != nil {
+                    if let requestId = update.requestId, isAwaitingAnswer(update.name) {
                         pendingFires[update.name, default: []].insert(requestId)
                     }
                 case .held:
@@ -175,13 +191,16 @@ final class MascotPlayerInputLine {
         }
     }
 
-    private func fire(_ name: String, requestId: String?, instant: Bool = false) {
-        if pendingFires[name] == nil {
+    private func fire(_ name: String, requestId: String?, instant: Bool = false, fromFrame: Bool = false) {
+        if !isAwaitingAnswer(name) {
+            // A fire past its answer limit is given up: this one replaces it.
             pendingFires[name] = []
             if started {
+                fireSentAt[name] = now()
                 call(.fire(name, instant: instant))
             } else {
-                queuedFires.append((name, instant))
+                fireSentAt[name] = nil
+                queuedFires.append((name, instant, fromFrame))
             }
         }
         if let requestId {
@@ -192,17 +211,27 @@ final class MascotPlayerInputLine {
     /// The player spent a fire. Returns the requests to end in the arbiter.
     @discardableResult
     func reactionDone(_ name: String) -> Set<String> {
-        pendingFires.removeValue(forKey: name) ?? []
+        fireSentAt[name] = nil
+        return pendingFires.removeValue(forKey: name) ?? []
     }
 
     func isPending(requestId: String) -> Bool {
-        pendingFires.values.contains { $0.contains(requestId) }
+        pendingFires.contains { $0.value.contains(requestId) && isAwaitingAnswer($0.key) }
+    }
+
+    /// A fire of `name` is queued, or sent less than `fireAnswerLimit` ago
+    /// and not answered yet.
+    private func isAwaitingAnswer(_ name: String) -> Bool {
+        guard pendingFires[name] != nil else { return false }
+        guard let sentAt = fireSentAt[name] else { return true }
+        return now().timeIntervalSince(sentAt) < Self.fireAnswerLimit
     }
 
     /// Every request still waiting on a fire, for a player that goes away.
     func abandonPendingFires() -> Set<String> {
         let ids = pendingFires.values.reduce(into: Set<String>()) { $0.formUnion($1) }
         pendingFires = [:]
+        fireSentAt = [:]
         queuedFires = []
         return ids
     }
@@ -245,9 +274,12 @@ final class MascotPlayerInputLine {
     // MARK: - The first frame
 
     /// The first clip is on screen: values set from now on are no longer
-    /// start values, so queued fires and facts go out.
-    func firstFrameShown() {
-        guard !started else { return }
+    /// start values, so queued fires and facts go out. A pulse the frames
+    /// turned off before now does not fire: returns its requests, to end in
+    /// the arbiter.
+    @discardableResult
+    func firstFrameShown() -> Set<String> {
+        guard !started else { return [] }
         started = true
         for name in queuedFactOrder {
             guard let value = queuedFacts[name] else { continue }
@@ -257,9 +289,16 @@ final class MascotPlayerInputLine {
         queuedFactOrder = []
         let fires = queuedFires
         queuedFires = []
+        var dropped = Set<String>()
         for queued in fires where pendingFires[queued.name] != nil {
+            if queued.fromFrame, on[queued.name] != .fired {
+                dropped.formUnion(pendingFires.removeValue(forKey: queued.name) ?? [])
+                continue
+            }
+            fireSentAt[queued.name] = now()
             call(.fire(queued.name, instant: queued.instant))
         }
+        return dropped
     }
 
     /// Sets a value before the start no matter whether a condition reads it

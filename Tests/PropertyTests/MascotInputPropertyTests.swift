@@ -288,6 +288,8 @@ final class MascotInputPropertyTests: PropertySuite {
                 if !started {
                     started = true
                     let fires = player.calls.filter { $0.kind == .fire }.map(\.name)
+                    // A one-off the frames turned off before the start is dropped (I13).
+                    if !pulseOn, queued.contains(pulseName) { pending.remove(pulseName) }
                     try expectEqual(fires, queued.filter(pending.contains), "queued fires after the first frame")
                     queued = []
                 }

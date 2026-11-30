@@ -343,7 +343,12 @@ final class MascotPlayerRuntime {
         }
         if !isFirstFrameShown {
             isFirstFrameShown = true
-            line.firstFrameShown()
+            // A pulse that left before the first frame never plays: its
+            // requests end now.
+            let dropped = line.firstFrameShown()
+            if !dropped.isEmpty {
+                onReactionFinished?(dropped)
+            }
             presenter?.promote(player)
             onStartOutcome?(.shown)
             onStartOutcome = nil

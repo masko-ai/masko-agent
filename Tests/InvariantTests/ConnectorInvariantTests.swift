@@ -377,31 +377,39 @@ final class ConnectorInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLE (open), by design: when the transcript monitor sees a
-    /// turn end before the Stop hook arrives, both are forwarded (hooks are
-    /// never held back). Minimal case: monitor Stop, then hook Stop 1 s later.
-    /// CompletedTurnFilter (I33) keeps it to one toast and one celebration.
-    func testI31_MonitorStopBeforeTheHookIsForwardedTwice() {
+    /// FIXED: when the transcript monitor sees a turn end before the Stop
+    /// hook arrives, the hook's copy is dropped, so the end is published
+    /// once whichever path comes first. Minimal case: monitor Stop, then
+    /// hook Stop 1 s later. Was: hooks were never suppressed, so two Stops.
+    func testI31_MonitorStopBeforeTheHookIsForwardedOnce() {
         let counts = forwardedPerTurn([TurnShape(hookPrompt: true, hookStop: true, monitorStopFirst: true)], gaps: [1, 1, 1])
-        XCTExpectFailure("hook events are never suppressed, so a monitor Stop that comes first makes two")
         XCTAssertEqual(counts[0].stops, 1)
+        // The next turn's hook Stop is its own end, not a copy.
+        let two = forwardedPerTurn(Array(repeating: TurnShape(hookPrompt: true, hookStop: true, monitorStopFirst: true), count: 2),
+                                   gaps: [1, 1, 1, 1, 1, 1, 1])
+        XCTAssertEqual(two.map(\.stops), [1, 1])
+        XCTAssertEqual(two.map(\.prompts), [1, 1])
     }
 
-    /// COUNTEREXAMPLE (open): Codex events without a turn id are deduped by
-    /// session for 5 minutes. Minimal case: hook Stop (turn 1), hook
-    /// UserPromptSubmit (turn 2), turn 2's Stop hook lost, session-log Stop
-    /// for turn 2: suppressed. Left open: the session log can lag behind the
-    /// hooks, so clearing the key on the next prompt could forward a late
-    /// turn-1 Stop in the middle of turn 2. Current Codex sends a turn id.
-    func testI31_CodexStopWithoutTurnIdIsHiddenByTheLastTurn() {
+    /// FIXED: a Codex event without a turn id is deduped within its turn
+    /// only. Minimal case: hook Stop (turn 1), hook UserPromptSubmit (turn
+    /// 2), turn 2's Stop hook lost, session-log Stop for turn 2: published.
+    /// Was: the session-scoped key outlived the turn and hid it for 5
+    /// minutes. Accepted cost: a session-log Stop of turn 1 that lags behind
+    /// turn 2's prompt hook is published too. Current Codex sends a turn id.
+    func testI31_CodexStopWithoutTurnIdIsNotHiddenByTheLastTurn() {
         let source = CodexSource()
         var stops = 0
         source.onEvent = { if $0.eventType == .stop { stops += 1 } }
         source.handleHookEvent(AgentEvent(hookEventName: HookEventType.stop.rawValue, sessionId: "s", source: "codex-cli"))
         source.handleHookEvent(AgentEvent(hookEventName: HookEventType.userPromptSubmit.rawValue, sessionId: "s", source: "codex-cli"))
         source.routeFromJSONL(AgentEvent(hookEventName: HookEventType.stop.rawValue, sessionId: "s", source: "codex-cli"))
-        XCTExpectFailure("the session-scoped key outlives the turn")
         XCTAssertEqual(stops, 2)
+        // Within one turn the session log's copy is still dropped.
+        source.handleHookEvent(AgentEvent(hookEventName: HookEventType.userPromptSubmit.rawValue, sessionId: "s", source: "codex-cli"))
+        source.handleHookEvent(AgentEvent(hookEventName: HookEventType.stop.rawValue, sessionId: "s", source: "codex-cli"))
+        source.routeFromJSONL(AgentEvent(hookEventName: HookEventType.stop.rawValue, sessionId: "s", source: "codex-cli"))
+        XCTAssertEqual(stops, 3)
     }
 
     // MARK: - I32: short dedupes drop only repeats

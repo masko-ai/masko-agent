@@ -17,6 +17,10 @@ struct AgentAppSpec {
         let dismissAllOn: Set<HookEventType>
         /// Events that resolve one card, matched by tool-use id.
         let dismissByToolUseOn: Set<HookEventType>
+        /// Events of `dismissAllOn` that leave question cards open: the
+        /// agent asks without blocking the turn, so the turn can end while
+        /// the question waits for its answer.
+        var keepsQuestionsOn: Set<HookEventType> = []
     }
 
     /// Lifecycle mapping for session facts. Its source's `appId` is the app id, so
@@ -140,14 +144,21 @@ final class AgentSystemApp: MaskoAgentSystemApp {
             permissions.cache(
                 sessionId, event.agentId, toolName, toolUseId, event.toolInput?["command"]?.value as? String
             )
+            // Only an open card of this call closes. A miss must not leave a
+            // tombstone: the call's own card may still be on its way, and a
+            // tool start is not its answer (invariant I05).
             if rules.dismissOnCacheWhileActive, permissions.hasActivePermissionRequest(sessionId) {
-                permissions.dismissByToolUseId(sessionId, toolUseId)
+                (permissions.dismissOpenByToolUseId ?? permissions.dismissByToolUseId)(sessionId, toolUseId)
             }
         }
 
         // Auto-dismiss cards when the session moves on.
         if rules.dismissAllOn.contains(eventType) {
-            permissions.dismissForAgent(sessionId, event.agentId)
+            if rules.keepsQuestionsOn.contains(eventType) {
+                (permissions.dismissForAgentKeepingQuestions ?? permissions.dismissForAgent)(sessionId, event.agentId)
+            } else {
+                permissions.dismissForAgent(sessionId, event.agentId)
+            }
         } else if rules.dismissByToolUseOn.contains(eventType), let toolUseId = event.toolUseId {
             permissions.dismissByToolUseId(sessionId, toolUseId)
         }
@@ -202,7 +213,11 @@ extension AgentAppSpec {
             dismissOnCacheWhileActive: true,
             // A session that ended leaves no card behind (invariant I08).
             dismissAllOn: [.stop, .userPromptSubmit, .sessionEnd],
-            dismissByToolUseOn: toolResultEvents
+            dismissByToolUseOn: toolResultEvents,
+            // Codex Desktop asks async questions (`request_user_input_async`)
+            // whose card stays past the turn's Stop until the answer, which
+            // Codex reports as UserPromptSubmit.
+            keepsQuestionsOn: [.stop]
         ),
         recordsTokens: { $0.notificationType == "codex_token_count" || $0.eventType == .stop },
         // A turn that ends on a question is waiting for the user, not done:

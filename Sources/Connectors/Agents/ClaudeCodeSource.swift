@@ -85,6 +85,11 @@ final class ClaudeCodeSource: LocalHookConnector {
     /// transcript only fills the gap (the Claude analogue of CodexSource's
     /// hook-vs-JSONL dedup).
     private var hookLifecycleKeys: [String: Date] = [:]
+    /// The same for the monitor's forwarded prompts and Stops, so a hook
+    /// that arrives after the monitor's copy of the same turn is not
+    /// forwarded again: each turn start and end is published once,
+    /// whichever path comes first (invariant I31).
+    private var monitorLifecycleKeys: [String: Date] = [:]
     private let hookDedupTTL: TimeInterval = 30
     /// When each session's current turn began (its UserPromptSubmit hook, or
     /// the monitor's when that hook was missed) and when its last turn ended
@@ -150,6 +155,8 @@ final class ClaudeCodeSource: LocalHookConnector {
         // for the same session is suppressed (avoids double working/clear).
         // SessionEnd also blocks a synthesized Stop (both mean "turn over").
         if let sessionId = event.sessionId, !sessionId.isEmpty {
+            sweepExpiredLifecycleKeys()
+            if isAlreadyPublishedByMonitor(event, sessionId: sessionId) { return }
             switch event.eventType {
             case .userPromptSubmit:
                 hookLifecycleKeys[dedupKey(.userPromptSubmit, sessionId)] = now()
@@ -160,7 +167,6 @@ final class ClaudeCodeSource: LocalHookConnector {
             default:
                 break
             }
-            sweepExpiredLifecycleKeys()
         }
         onEvent?(event)
     }
@@ -181,11 +187,39 @@ final class ClaudeCodeSource: LocalHookConnector {
             return
         }
         switch eventType {
-        case .userPromptSubmit: turnStarts[sessionId] = now
-        case .stop: turnEnds[sessionId] = now
+        case .userPromptSubmit:
+            turnStarts[sessionId] = now
+            monitorLifecycleKeys[dedupKey(.userPromptSubmit, sessionId)] = now
+        case .stop:
+            turnEnds[sessionId] = now
+            // Only the close of the turn running now stands for the hook
+            // Stop still to come.
+            if Self.isTurnEnd(event) {
+                monitorLifecycleKeys[dedupKey(.stop, sessionId)] = now
+            }
         default: break
         }
         onEvent?(event)
+    }
+
+    /// True when the monitor already forwarded this turn's start (for a hook
+    /// prompt) or end (for a hook Stop) less than `hookDedupTTL` ago. Only a
+    /// copy from the current turn counts: a monitor Stop from before this
+    /// turn began, or a monitor prompt from before the last turn ended, is
+    /// another turn's.
+    private func isAlreadyPublishedByMonitor(_ event: AgentEvent, sessionId: String) -> Bool {
+        guard let eventType = event.eventType, eventType == .stop || eventType == .userPromptSubmit,
+              let seenAt = monitorLifecycleKeys[dedupKey(eventType, sessionId)],
+              now().timeIntervalSince(seenAt) < hookDedupTTL else {
+            return false
+        }
+        switch eventType {
+        case .stop:
+            if let start = turnStarts[sessionId], start > seenAt { return false }
+        default:
+            if let end = turnEnds[sessionId], end > seenAt { return false }
+        }
+        return true
     }
 
     /// True when the hook event that would hide `event` came before the turn
@@ -224,6 +258,7 @@ final class ClaudeCodeSource: LocalHookConnector {
     private func sweepExpiredLifecycleKeys() {
         let cutoff = now().addingTimeInterval(-hookDedupTTL)
         hookLifecycleKeys = hookLifecycleKeys.filter { $0.value >= cutoff }
+        monitorLifecycleKeys = monitorLifecycleKeys.filter { $0.value >= cutoff }
         // An expired start or end is older than every live hook key, so
         // dropping it never changes `belongsToALaterTurn`.
         turnStarts = turnStarts.filter { $0.value >= cutoff }

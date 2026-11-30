@@ -69,6 +69,12 @@ struct NotificationControlComposition {
         self.sessionSurface = sessionSurface
         self.terminalFocusChannel = terminalFocusChannel
         self.sessionReader = sessionStore
+        // A session the reconciler ends sends no SessionEnd hook, so its
+        // cards close here (invariant I08).
+        let interactionLifecycle = ports.interactionLifecycle
+        sessionStore.observeEndedSessions { sessionIds in
+            interactionLifecycle.dismissForSessions(sessionIds)
+        }
         interactionSurface.onActiveRequestCountChanged { [agentStatsSourceFilter] in
             Self.syncAgentStats(
                 sessionSurface: sessionSurface,

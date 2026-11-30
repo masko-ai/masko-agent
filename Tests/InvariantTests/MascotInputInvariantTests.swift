@@ -341,38 +341,46 @@ final class MascotInputInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLE (open), minimal: [frame(C1), frame(c), first]. The
-    /// pulse left the frame before the first frame, yet its queued fire
-    /// plays at the first frame. Kept: the line's contract (property tests
-    /// INPUT-05 and INPUT-07) is that a fire stays pending until the player
-    /// answers it, and the arbiter holds a pulse while its reaction waits,
-    /// so the request leaves early only when its app clears it.
-    func testI13_APulseThatLeftBeforeTheFirstFrameStillFires() throws {
+    /// FIXED, minimal: [frame(C1), frame(c), first]. The pulse left the
+    /// frame before the first frame, so its queued fire is dropped and its
+    /// request ends at the first frame. Was: the queued fire played at the
+    /// first frame.
+    func testI13_APulseThatLeftBeforeTheFirstFrameDoesNotFire() throws {
         let fired = try checkLine([.frame(working: false, attention: false, celebrate: 1),
                                    .frame(working: false, attention: false, celebrate: 0), .first])
-        XCTExpectFailure("OPEN I13: a pulse that left before the first frame fires") {
-            XCTAssertFalse(fired)
-        }
+        XCTAssertFalse(fired)
+        let line = MascotPlayerInputLine(player: SilentPlayer(), readNames: [], speedInputs: [])
+        line.apply([.init(name: Self.celebrate, value: .bool(true), lifetime: .pulse, requestId: "r1")])
+        line.apply([.init(name: Self.celebrate, value: .bool(false), lifetime: .pulse)])
+        XCTAssertEqual(line.firstFrameShown(), ["r1"])
+        XCTAssertFalse(line.isPending(requestId: "r1"))
     }
 
-    /// COUNTEREXAMPLE (open), minimal: [first, frame(C1), frame(c),
-    /// frame(C2)] with no reactionDone from the player for the first fire.
-    /// The name stays pending, so every later pulse on it is skipped and
-    /// celebrate is dead until the mascot restarts. It relies on the player
-    /// answering every fire; the player package does, so it is held open.
-    func testI13_AFireThePlayerNeverAnswersBlocksTheName() {
+    /// FIXED, minimal: [first, frame(C1), frame(c), frame(C2)] with no
+    /// reactionDone from the player for the first fire. Within
+    /// `fireAnswerLimit` the name still waits (one fire in flight); after it
+    /// the unanswered fire is given up and C2 fires. Was: the name stayed
+    /// pending, so celebrate was dead until the mascot restarted.
+    func testI13_AFireThePlayerNeverAnswersIsGivenUpAfterTheLimit() {
         let player = SilentPlayer()
         let line = MascotPlayerInputLine(player: player, readNames: [], speedInputs: [])
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        line.now = { clock }
         var fires = 0
         line.onCall = { if case .fire = $0 { fires += 1 } }
         line.firstFrameShown()
-        for celebrate in [1, 0, 2] {
+        func pulse(_ celebrate: Int) {
             line.apply([.init(name: Self.celebrate, value: .bool(celebrate != 0), lifetime: .pulse,
                               requestId: celebrate == 0 ? nil : "r\(celebrate)")])
         }
-        XCTExpectFailure("OPEN I13: a fire without reactionDone blocks the name") {
-            XCTAssertEqual(fires, 2)
-        }
+        for celebrate in [1, 0, 2] { pulse(celebrate) }
+        XCTAssertEqual(fires, 1, "a second fire while the first may still play")
+        XCTAssertTrue(line.isPending(requestId: "r1"))
+        clock = clock.addingTimeInterval(MascotPlayerInputLine.fireAnswerLimit + 1)
+        XCTAssertFalse(line.isPending(requestId: "r1"), "an unanswered fire still holds its request")
+        for celebrate in [0, 2] { pulse(celebrate) }
+        XCTAssertEqual(fires, 2)
+        XCTAssertEqual(line.reactionDone(Self.celebrate), ["r2"])
     }
 
     // MARK: - I14: what the canvas receives

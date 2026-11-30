@@ -178,20 +178,47 @@ final class InteractionPropertyTests: PropertySuite {
         }
     }
 
-    // CODEX-16 (masko-desktop d010902, v0.13.2): a Codex Stop closes a pending async question card.
+    // CODEX-16 (masko-desktop d010902, v0.13.2): a Codex Stop closed a pending async question card (fixed).
     func testCodexStopKeepsAPendingAskUserQuestionCard() {
-        XCTExpectFailure("LIVE BUG: the Codex spec dismisses every card of the agent on Stop, AskUserQuestion cards from async questions included")
         let lifecycle = notifications.controlInteractionLifecycle
         let session = "stop-\(UUID().uuidString)"
-        let event = AgentEvent(
+        let question = AgentEvent(
             hookEventName: "PermissionRequest", sessionId: session, toolName: "AskUserQuestion",
             toolInput: ["questions": AnyCodable([["question": "Pick?", "options": []]])], toolUseId: "call-q", source: "codex-cli"
         )
-        _ = notifications.controlInteractionChannel.add(event: event, transport: MockResponseTransport())
+        _ = notifications.controlInteractionChannel.add(event: question, transport: MockResponseTransport())
+        let permission = AgentEvent(
+            hookEventName: "PermissionRequest", sessionId: session, toolName: "Bash",
+            toolInput: ["command": AnyCodable("ls")], toolUseId: "call-p", source: "codex-cli"
+        )
+        _ = notifications.controlInteractionChannel.add(event: permission, transport: MockResponseTransport())
         XCTAssertTrue(AgentAppSpec.codex.permissions?.dismissAllOn.contains(.stop) == true)
-        // What the Codex app does on a Stop.
-        lifecycle.dismissForAgent(sessionId: session, agentId: nil)
-        XCTAssertNotNil(notifications.firstActiveInteractionID(sessionId: session, toolUseId: "call-q"))
+        // The Codex app on a Stop, with the production permission wiring.
+        let app = AgentSystemApp(spec: .codex)
+        let context = AppRuntimeContext(
+            mascot: AppRuntimeMascotControl(publish: { _ in }, placeMascot: { _, _ in }, supportsInput: { _ in true }).context(for: "codex"),
+            interactions: .noop,
+            haptics: .noop,
+            agent: AgentContext(
+                sessions: .noop, tokens: .noop,
+                permissions: AgentPermissionsContext(
+                    cache: { lifecycle.cachePreToolUse(sessionId: $0, agentId: $1, toolName: $2, toolUseId: $3, command: $4) },
+                    dismissByToolUseId: { lifecycle.dismissByToolUseId(sessionId: $0, toolUseId: $1) },
+                    dismissForAgent: { lifecycle.dismissForAgent(sessionId: $0, agentId: $1) },
+                    hasActivePermissionRequest: { lifecycle.hasActiveInteraction(sessionId: $0) },
+                    dismissToastsForSession: { _ in },
+                    dismissOpenByToolUseId: { lifecycle.dismissOpenByToolUseId(sessionId: $0, toolUseId: $1) },
+                    dismissForAgentKeepingQuestions: { lifecycle.dismissForAgent(sessionId: $0, agentId: $1, keepingQuestions: true) }
+                ),
+                lifecycle: .noop
+            )
+        )
+        app.handle(event: AgentEvent(hookEventName: "Stop", sessionId: session, source: "codex-cli"), context: context)
+        XCTAssertNotNil(notifications.firstActiveInteractionID(sessionId: session, toolUseId: "call-q"), "a Stop closed the question")
+        XCTAssertNil(notifications.firstActiveInteractionID(sessionId: session, toolUseId: "call-p"), "a Stop kept a permission card")
+        // The answer arrives as UserPromptSubmit and closes the question.
+        app.handle(event: AgentEvent(hookEventName: "UserPromptSubmit", sessionId: session, source: "codex-cli"), context: context)
+        XCTAssertNil(notifications.firstActiveInteractionID(sessionId: session, toolUseId: "call-q"), "the answer kept the question")
     }
 
     // CODEX-17 (masko-desktop Codex card history): permission cards showed a generic text instead of `cmd`.

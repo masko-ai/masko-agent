@@ -15,9 +15,10 @@ import Network
 /// 2. **JSONL tail** (fallback, older Codex). ``CodexSessionMonitor``
 ///    tails `~/.codex/sessions/*.jsonl` and emits synthesized events.
 ///    Runs in parallel with the hook path so installs on older Codex
-///    versions keep working. Dedup tracks (sessionId, toolUseId) pairs
-///    already served by hooks to prevent double-prompting on a
-///    transitional Codex that emits both.
+///    versions keep working. Dedup tracks the keys of events each path
+///    already published, so an event both paths see is published once,
+///    whichever arrives first (CODEX-09). Keys without a tool or turn id
+///    are scoped to one turn (invariant I31).
 ///
 /// # Callback wiring
 ///
@@ -49,11 +50,29 @@ final class CodexSource: LocalHookConnector {
     /// The closure suspends until the user resolves the prompt.
     var onInteraction: ((ConnectorInteraction) async -> Void)?
 
-    /// Keys of (sessionId, toolUseId) pairs already served by the hook
-    /// path. The JSONL monitor will see the same events a few seconds
-    /// later — suppress those to avoid double-prompting the user.
-    private var hookServedKeys: [String: Date] = [:]
+    private enum Path { case hook, log }
+
+    /// A dedup key one path published, with the order it was published in.
+    private struct Published {
+        let at: Date
+        let order: Int
+        let path: Path
+    }
+
+    /// Keys of events already published, by path: the hook path records
+    /// every hook it receives, the log path only what it published. The
+    /// other path's copy of the same event (usually the session log a few
+    /// seconds after the hook, sometimes the other way round) is dropped,
+    /// to avoid double-prompting the user.
+    private var publishedKeys: [String: Published] = [:]
     private var hookServedSessions: [String: Date] = [:]
+    /// Publish order of each session's last turn start (UserPromptSubmit)
+    /// and turn end (Stop), from either path. A session key without a turn
+    /// id belongs to one turn: a Stop key published before the current turn
+    /// began, or a prompt key before the last turn ended, hides nothing.
+    private var publishOrder = 0
+    private var turnStartOrder: [String: Int] = [:]
+    private var turnEndOrder: [String: Int] = [:]
     /// Turn-end questions already presented, keyed by session and question,
     /// so the hook Stop and the session-log Stop of one turn open one card.
     private var presentedTurnQuestions: [String: Date] = [:]
@@ -109,7 +128,9 @@ final class CodexSource: LocalHookConnector {
     /// Publish a Codex hook event. Records the dedup key so the JSONL
     /// tail path will skip the matching record when it appears.
     func handleHookEvent(_ event: AgentEvent) {
-        recordHookKey(event)
+        // The session log published this event first (CODEX-09).
+        if isPublished(event, by: .log) { return }
+        recordKeys(event, path: .hook)
 
         // Codex reports an async question's delivery receipt as a tool
         // result. It is not the answer, and closing the card on it would
@@ -124,7 +145,7 @@ final class CodexSource: LocalHookConnector {
     /// held hook with an empty 200 so Codex shows its native terminal
     /// prompt, but it does not send background allow/deny envelopes.
     func handleHookPermission(event: AgentEvent, connection: NWConnection) {
-        recordHookKey(event)
+        recordKeys(event, path: .hook)
 
         onEvent?(event)
         presentHeldHook(event, connection: connection, capabilities: HookConnectionTransport.nativePromptCapabilities)
@@ -134,6 +155,7 @@ final class CodexSource: LocalHookConnector {
 
     func routeFromJSONL(_ event: AgentEvent) {
         if isServedByHook(event) { return }
+        recordKeys(event, path: .log)
 
         if event.eventType == .permissionRequest {
             onEvent?(event)
@@ -222,21 +244,54 @@ final class CodexSource: LocalHookConnector {
         return "\(event.hookEventName)|\(sessionId)"
     }
 
-    private func recordHookKey(_ event: AgentEvent) {
+    private func recordKeys(_ event: AgentEvent, path: Path) {
         let now = Date()
-        if let key = dedupKey(event) {
-            hookServedKeys[key] = now
-        }
-        if let key = taskDedupKey(event) {
-            hookServedKeys[key] = now
-        }
-        if let key = sessionDedupKey(event) {
-            hookServedKeys[key] = now
+        publishOrder += 1
+        let published = Published(at: now, order: publishOrder, path: path)
+        for key in [dedupKey(event), taskDedupKey(event), sessionDedupKey(event)].compactMap({ $0 }) {
+            publishedKeys[key] = published
         }
         if let sessionId = event.sessionId, !sessionId.isEmpty {
-            hookServedSessions[sessionId] = now
+            if path == .hook {
+                hookServedSessions[sessionId] = now
+            }
+            switch event.eventType {
+            case .userPromptSubmit: turnStartOrder[sessionId] = publishOrder
+            case .stop: turnEndOrder[sessionId] = publishOrder
+            default: break
+            }
         }
         sweepExpiredKeys()
+    }
+
+    /// True when `path` published this event less than `hookDedupTTL` ago.
+    /// A session key (no tool or turn id) only counts within its turn: so a
+    /// turn whose Stop hook is lost still ends on the session log's Stop.
+    /// The cost: a session-log Stop of the last turn that lags behind the
+    /// next prompt's hook is published too (Codex sends a turn id, so this
+    /// only concerns older versions).
+    private func isPublished(_ event: AgentEvent, by path: Path) -> Bool {
+        let now = Date()
+        let isFresh: (String) -> Published? = { key in
+            guard let published = self.publishedKeys[key], published.path == path,
+                  now.timeIntervalSince(published.at) < self.hookDedupTTL else { return nil }
+            return published
+        }
+        if [dedupKey(event), taskDedupKey(event)].compactMap({ $0 }).contains(where: { isFresh($0) != nil }) {
+            return true
+        }
+        guard let key = sessionDedupKey(event), let published = isFresh(key),
+              let sessionId = event.sessionId else {
+            return false
+        }
+        switch event.eventType {
+        case .userPromptSubmit:
+            return published.order > (turnEndOrder[sessionId] ?? 0)
+        case .stop, .taskCompleted, .preCompact, .postCompact:
+            return published.order > (turnStartOrder[sessionId] ?? 0)
+        default:
+            return true
+        }
     }
 
     private func isServedByHook(_ event: AgentEvent) -> Bool {
@@ -250,11 +305,7 @@ final class CodexSource: LocalHookConnector {
         }
 
         let now = Date()
-        let keys = [dedupKey(event), taskDedupKey(event), sessionDedupKey(event)].compactMap { $0 }
-        if keys.contains(where: { key in
-            guard let seenAt = hookServedKeys[key] else { return false }
-            return now.timeIntervalSince(seenAt) < hookDedupTTL
-        }) {
+        if isPublished(event, by: .hook) {
             return true
         }
 
@@ -287,7 +338,7 @@ final class CodexSource: LocalHookConnector {
 
     private func sweepExpiredKeys() {
         let cutoff = Date().addingTimeInterval(-hookDedupTTL)
-        hookServedKeys = hookServedKeys.filter { $0.value >= cutoff }
+        publishedKeys = publishedKeys.filter { $0.value.at >= cutoff }
         hookServedSessions = hookServedSessions.filter { $0.value >= cutoff }
         presentedTurnQuestions = presentedTurnQuestions.filter { $0.value >= cutoff }
     }

@@ -82,6 +82,12 @@ struct AppRuntimeAgentControl {
                 },
                 cleanupStale: {
                     interactionLifecycle.cleanupStaleInteractions()
+                },
+                dismissOpenByToolUseId: { sessionId, toolUseId in
+                    interactionLifecycle.dismissOpenByToolUseId(sessionId: sessionId, toolUseId: toolUseId)
+                },
+                dismissForAgentKeepingQuestions: { sessionId, agentId in
+                    interactionLifecycle.dismissForAgent(sessionId: sessionId, agentId: agentId, keepingQuestions: true)
                 }
             ),
             lifecycle: Self.lifecycleContext(notificationChannel: notificationChannel, mascot: mascot)

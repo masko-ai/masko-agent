@@ -301,14 +301,22 @@ final class CodexPropertyTests: PropertySuite {
         }
     }
 
-    // CODEX-09 (masko-desktop Codex dedup history): the log copy arriving first doubles the event.
+    // CODEX-09 (masko-desktop Codex dedup history): the log copy arriving first doubled the event.
+    // FIXED: the hook path drops what the session log already published.
     func testALogCopyArrivingBeforeTheHookIsNotPublishedTwice() {
-        XCTExpectFailure("LIVE BUG: the hook path never checks what the session log already published, so log-then-hook publishes the event twice")
         let recorder = Recorder()
         let event = AgentEvent(hookEventName: "PreToolUse", sessionId: "codex-order", toolName: "exec_command", toolUseId: "call-1", source: "codex-cli")
         recorder.source.routeFromJSONL(event)
         recorder.source.handleHookEvent(event)
         XCTAssertEqual(recorder.events.count, 1)
+        // Lifecycle events without ids too, either order, one turn at a time.
+        for kind in ["UserPromptSubmit", "Stop"] {
+            let before = recorder.events.count
+            let lifecycle = AgentEvent(hookEventName: kind, sessionId: "codex-order", source: "codex-cli")
+            recorder.source.routeFromJSONL(lifecycle)
+            recorder.source.handleHookEvent(lifecycle)
+            XCTAssertEqual(recorder.events.count - before, 1, kind)
+        }
     }
 
     // MARK: - Session monitor

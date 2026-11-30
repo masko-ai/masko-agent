@@ -198,7 +198,7 @@ final class InteractionInvariantTests: PropertySuite {
 
     private enum CoordinatorStep: CaseIterable { case interact, interactSameId, resolve, silentRemove, dismiss, rebind, stopTimers }
 
-    /// HELD on 300 random runs of up to 6 steps, with a fixed duplicate-id
+    /// HELD on 300 random runs of up to 6 steps, with the fixed duplicate-id
     /// counterexample below. Drives AgentSystemApp (attention) on the real
     /// ControlInteractionCoordinator.
     func testI02_EveryParkedInteractionResumesOnceAndAttentionFollowsIt() async {
@@ -208,16 +208,12 @@ final class InteractionInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLE (open): two interact calls with one request id. The
-    /// second overwrites the first's continuation, which never resumes. No
-    /// connector reuses a request id (each makes a new UUID), so it is not
-    /// reachable today.
-    func testI02_TwoInteractionsWithOneRequestIdBothResume() async {
-        var failure: Error?
-        do { try await runCoordinator([.interact, .interactSameId, .resolve, .resolve]) } catch { failure = error }
-        XCTExpectFailure("OPEN I02: [interact(r), interact(r)] leaks the first continuation") {
-            XCTAssertNil(failure, "\(failure.map { "\($0)" } ?? "")")
-        }
+    /// COUNTEREXAMPLE (fixed): two interact calls with one request id. The
+    /// second overwrote the first's continuation, which never resumed. The
+    /// coordinator now parks callers in a list per request id; a refused
+    /// duplicate returns alone and the first waits for its card.
+    func testI02_TwoInteractionsWithOneRequestIdBothResume() async throws {
+        try await runCoordinator([.interact, .interactSameId, .resolve, .resolve])
     }
 
     private func runCoordinator(_ steps: [CoordinatorStep]) async throws {
@@ -446,7 +442,9 @@ final class InteractionInvariantTests: PropertySuite {
                     dismissByToolUseId: { lifecycle.dismissByToolUseId(sessionId: $0, toolUseId: $1) },
                     dismissForAgent: { lifecycle.dismissForAgent(sessionId: $0, agentId: $1) },
                     hasActivePermissionRequest: { lifecycle.hasActiveInteraction(sessionId: $0) },
-                    dismissToastsForSession: { _ in }
+                    dismissToastsForSession: { _ in },
+                    dismissOpenByToolUseId: { lifecycle.dismissOpenByToolUseId(sessionId: $0, toolUseId: $1) },
+                    dismissForAgentKeepingQuestions: { lifecycle.dismissForAgent(sessionId: $0, agentId: $1, keepingQuestions: true) }
                 ),
                 lifecycle: .noop
             )
@@ -530,17 +528,16 @@ final class InteractionInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLE (open), minimal for Codex and Hermes:
-    /// [card(T0), pre(T1), card(T1)]. With card T0 open, PreToolUse(T1) runs
-    /// dismissByToolUseId(T1), misses and tombstones T1, so the card of T1
-    /// is dropped although T1 was never answered. Kept open: the same miss is
-    /// the async-insert race fix for a PreToolUse that does follow an answer.
+    /// COUNTEREXAMPLE (fixed), minimal for Codex and Hermes:
+    /// [card(T0), pre(T1), card(T1)]. With card T0 open, PreToolUse(T1) ran
+    /// dismissByToolUseId(T1), missed and tombstoned T1, so the card of T1
+    /// was dropped although T1 was never answered. A tool start now closes
+    /// only an open card of its call and leaves no tombstone; a card that
+    /// lands after its call started closes on the call's result.
     func testI05_ToolStartsWhileACardIsOpenNeverDropTheNextCard() {
         for spec in [AgentAppSpec.codex, .hermes] {
             let dropped = wronglyDropped([.card0, .pre1, .card1], spec: spec)
-            XCTExpectFailure("OPEN I05: \(spec.id) tombstones a call that was never answered") {
-                XCTAssertTrue(dropped.isEmpty, "\(spec.id) dropped \(dropped)")
-            }
+            XCTAssertTrue(dropped.isEmpty, "\(spec.id) dropped \(dropped)")
         }
     }
 
@@ -575,13 +572,16 @@ final class InteractionInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLE (open): the reconciler ending a session (its terminal
-    /// closed, no SessionEnd hook) leaves its cards. A released native prompt
-    /// card is exempt from liveness, so it stays with its attention request
-    /// until Masko restarts.
+    /// COUNTEREXAMPLE (fixed): the reconciler ending a session (its terminal
+    /// closed, no SessionEnd hook) left its cards. A released native prompt
+    /// card is exempt from liveness, so it stayed with its attention request
+    /// until Masko restarted. SessionStore.endSessions now tells the control
+    /// composition, which closes every card of the ended sessions.
     func testI08_TheReconcilerEndingASessionClosesItsCards() async {
         let sessions = SessionStore()
         sessions.clearInMemorySessions()
+        // The production wiring from SessionStore to the cards.
+        let control = NotificationControlComposition(notificationStore: notifications, sessionStore: sessions)
         let session = "s-\(UUID().uuidString.prefix(6))"
         sessions.recordSessionEvent(AgentSessionEvent(sessionId: session, kind: .running, projectDir: nil, projectName: nil, source: .codex))
         let transport = CountingTransport(capabilities: HookConnectionTransport.nativePromptCapabilities)
@@ -597,9 +597,8 @@ final class InteractionInvariantTests: PropertySuite {
         notifications.cleanupStaleInteractions()
         let stays = notifications.hasActiveInteraction(sessionId: session)
         sessions.clearInMemorySessions()
-        XCTExpectFailure("OPEN I08: a session the reconciler ends keeps its cards") {
-            XCTAssertFalse(stays)
-        }
+        withExtendedLifetime(control) {}
+        XCTAssertFalse(stays, "a session the reconciler ended kept its card")
     }
 }
 

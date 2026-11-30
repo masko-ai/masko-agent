@@ -354,6 +354,16 @@ struct AgentPermissionsContext {
     /// Dismiss all active permission cards for a given agent.
     let dismissForAgent: (_ sessionId: String, _ agentId: String?) -> Void
 
+    /// Dismiss the open card of a tool-use id, if one is open. Unlike
+    /// `dismissByToolUseId`, a miss leaves no tombstone: a tool start is not
+    /// the answer of a card that has yet to arrive (invariant I05). Nil uses
+    /// `dismissByToolUseId`.
+    let dismissOpenByToolUseId: ((_ sessionId: String, _ toolUseId: String) -> Void)?
+
+    /// Dismiss the agent's cards except question cards, for a turn end that
+    /// a pending async question outlives. Nil uses `dismissForAgent`.
+    let dismissForAgentKeepingQuestions: ((_ sessionId: String, _ agentId: String?) -> Void)?
+
     /// True when the session has at least one unresolved permission request.
     let hasActivePermissionRequest: (_ sessionId: String) -> Bool
 
@@ -375,7 +385,9 @@ struct AgentPermissionsContext {
         dismissForAgent: @escaping (_ sessionId: String, _ agentId: String?) -> Void,
         hasActivePermissionRequest: @escaping (_ sessionId: String) -> Bool,
         dismissToastsForSession: @escaping (_ sessionId: String) -> Void,
-        cleanupStale: @escaping () -> Void = {}
+        cleanupStale: @escaping () -> Void = {},
+        dismissOpenByToolUseId: ((_ sessionId: String, _ toolUseId: String) -> Void)? = nil,
+        dismissForAgentKeepingQuestions: ((_ sessionId: String, _ agentId: String?) -> Void)? = nil
     ) {
         self.cache = cache
         self.dismissByToolUseId = dismissByToolUseId
@@ -383,6 +395,8 @@ struct AgentPermissionsContext {
         self.hasActivePermissionRequest = hasActivePermissionRequest
         self.dismissToastsForSession = dismissToastsForSession
         self.cleanupStale = cleanupStale
+        self.dismissOpenByToolUseId = dismissOpenByToolUseId
+        self.dismissForAgentKeepingQuestions = dismissForAgentKeepingQuestions
     }
 
     static let noop = AgentPermissionsContext(

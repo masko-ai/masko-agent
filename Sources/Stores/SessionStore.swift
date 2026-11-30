@@ -153,6 +153,10 @@ final class SessionStore {
     /// reserved for the hotkey coordinator.
     private var phaseObservers: [UUID: () -> Void] = [:]
 
+    /// Told the ids of sessions `endSessions` ended (the reconciler, with no
+    /// SessionEnd hook), so their cards close too (invariant I08).
+    private var endedSessionObservers: [UUID: (Set<String>) -> Void] = [:]
+
     init() {
         sessions = LocalStorage.load([AgentSession].self, from: Self.filename) ?? []
         normalizeLoadedSessions()
@@ -325,6 +329,17 @@ final class SessionStore {
         phaseObservers.removeValue(forKey: id)
     }
 
+    @discardableResult
+    func observeEndedSessions(_ observer: @escaping (Set<String>) -> Void) -> UUID {
+        let id = UUID()
+        endedSessionObservers[id] = observer
+        return id
+    }
+
+    func removeEndedSessionObserver(_ id: UUID) {
+        endedSessionObservers.removeValue(forKey: id)
+    }
+
     private func notifyPhasesChanged() {
         onPhasesChanged?()
         // Snapshot first because an App may unsubscribe during its callback.
@@ -354,19 +369,21 @@ final class SessionStore {
     @discardableResult
     func endSessions(ids: Set<String>) -> Bool {
         guard !ids.isEmpty else { return false }
-        var changed = false
+        var ended: Set<String> = []
         for i in sessions.indices where ids.contains(sessions[i].id) && sessions[i].status == .active {
             sessions[i].status = .ended
             sessions[i].phase = .idle
             sessions[i].activeSubagentCount = 0
             turnStates.removeValue(forKey: sessions[i].id)
-            changed = true
+            ended.insert(sessions[i].id)
         }
-        if changed {
-            persist()
-            notifyPhasesChanged()
+        guard !ended.isEmpty else { return false }
+        persist()
+        notifyPhasesChanged()
+        for observer in Array(endedSessionObservers.values) {
+            observer(ended)
         }
-        return changed
+        return true
     }
 
     // MARK: - Event Recording
