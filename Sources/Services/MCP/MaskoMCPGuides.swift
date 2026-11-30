@@ -6,7 +6,7 @@ import Foundation
 /// sentences, as on Masko's cloud MCP.
 enum MaskoMCPGuides {
     static let topics: [String: String] = [
-        "show": show, "talk": talk, "mascots": mascots, "visits": visits,
+        "show": show, "talk": talk, "mascots": mascots,
     ]
 
     static let show = """
@@ -40,13 +40,5 @@ enum MaskoMCPGuides {
     - New mascots and new animations are not made here: make them with Masko's cloud MCP at https://mcp.masko.ai (create_mascot, create_canvas, generate_canvas, release_canvas), then add_mascot the release.
     - list_agents, connect_agent, disconnect_agent: which coding agents the mascot reacts to (claude-code, codex, cursor, kimi-code, grok-build, opencode, hermes).
     - get_diagnostics when the mascot does not react to an agent.
-    """
-
-    static let visits = """
-    Visits from other people's mascots
-
-    - visit: another mascot walks onto this screen with a message (and a talking clip when given), waits for OK or a typed reply, and walks out. Returns the reply.
-    - Between Macs: set_address chooses this Mac's address (like @sam). add_contact asks someone to accept visits; they accept or block on their screen. send_visit sends the mascot on the desk with a message; it waits in their mailbox while their Mac is off, and their answer comes back as a visit.
-    - Nobody can visit before being accepted. Up to 20 visits a day to one person.
     """
 }

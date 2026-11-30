@@ -3,8 +3,7 @@ import MCPBridgeCore
 import XCTest
 @testable import masko
 
-/// Rules of silent updates, the stdio MCP bridge, the local MCP ask and the
-/// mailbox poll.
+/// Rules of silent updates, the stdio MCP bridge and the local MCP ask.
 @MainActor
 final class UpdateAndMCPPropertyTests: PropertySuite {
     // UPDATE-01 (masko-desktop update history): an update restarted Masko while an agent waited, or reported its install twice.
@@ -176,20 +175,6 @@ final class UpdateAndMCPPropertyTests: PropertySuite {
         }
     }
 
-    // MCP-04 (masko-desktop mailbox history): the mailbox kept polling every 20 s while masko.ai could not answer.
-    func testTheMailboxBacksOffByDoublingUpToTheMaximumAndResetsOnSuccess() {
-        forAll(runs: 500, generate: { g in g.array(1...20) { g in g.bool(0.3) } }) { results in
-            var interval = MascotMailboxPoller.pollInterval
-            var failures = 0
-            for succeeded in results {
-                interval = MascotMailboxPoller.nextInterval(after: interval, succeeded: succeeded)
-                failures = succeeded ? 0 : failures + 1
-                let expected = min(MascotMailboxPoller.maxPollInterval, MascotMailboxPoller.pollInterval * pow(2, Double(failures)))
-                try expectEqual(interval, expected, "interval after \(results)")
-                try expect(interval <= MascotMailboxPoller.maxPollInterval, "interval over the maximum")
-            }
-        }
-    }
 }
 
 private final class PropertyUpdateDriver: AppUpdateDriver {

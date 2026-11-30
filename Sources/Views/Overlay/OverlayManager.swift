@@ -22,17 +22,7 @@ final class OverlayManager {
     /// Sets a canvas input for the agent-driven moves (walk, point, play).
     var onDirectorInput: ((String, Bool, Double?) -> Void)?
     private var directorStorage: MascotDirector?
-    private var visitorStorage: MascotVisitorPresenter?
 
-    /// Shows other mascots visiting with a message.
-    var visitor: MascotVisitorPresenter {
-        if let visitorStorage { return visitorStorage }
-        let made = MascotVisitorPresenter(resident: { [weak self] in
-            self?.panel?.isVisible == true ? self?.panel?.frame : nil
-        })
-        visitorStorage = made
-        return made
-    }
     /// The player runtime playing the desk mascot.
     private(set) var currentRuntime: MascotPlayerRuntime?
     var onMascotPlacementChangedForMaskoApps: (() -> Void)?

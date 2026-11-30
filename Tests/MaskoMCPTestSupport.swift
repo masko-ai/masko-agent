@@ -104,30 +104,6 @@ final class FakeMaskoMCPHost: MaskoMCPHost {
         movedTo.append(point)
         return .done(walked: true, x: point.x, y: point.y)
     }
-
-    var visitAddress: String?
-    var visitContacts: [String] = []
-    var sentVisits: [(to: String, message: String?)] = []
-    func setVisitAddress(handle: String, displayName: String?) async -> Result<String, MascotMailboxClient.Failure> {
-        visitAddress = handle
-        return .success(handle)
-    }
-    func requestVisitContact(_ address: String) async -> Result<String, MascotMailboxClient.Failure> {
-        visitContacts.append(address)
-        return .success("pending")
-    }
-    func sendVisit(to address: String, message: String?, voiceClipUrl: String?) async -> Result<String, MascotMailboxClient.Failure> {
-        guard visitContacts.contains(address) else {
-            return .failure(MascotMailboxClient.Failure(message: "This person has not accepted visits from you."))
-        }
-        sentVisits.append((address, message))
-        return .success("visit-1")
-    }
-    var visits: [MascotVisit] = []
-    func visit(_ visit: MascotVisit) async -> MascotVisitorPresenter.Answer {
-        visits.append(visit)
-        return .reply("see you at 1")
-    }
 }
 
 enum MCPJSON {

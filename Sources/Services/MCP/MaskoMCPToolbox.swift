@@ -99,15 +99,6 @@ protocol MaskoMCPHost: AnyObject {
     func setMotionDebug(_ shown: Bool) -> Bool
     /// Elements of an app's windows whose text matches, best first.
     func findOnScreen(_ text: String, app: String?) -> Result<[ScreenElement], ScreenElementFinder.Failure>
-    /// Another mascot visits with a message; returns the person's answer.
-    func visit(_ visit: MascotVisit) async -> MascotVisitorPresenter.Answer
-    /// This install's visit address on masko.ai, with the mascot on the desk
-    /// as the one that visits others.
-    func setVisitAddress(handle: String, displayName: String?) async -> Result<String, MascotMailboxClient.Failure>
-    /// Asks an address to accept visits; returns pending or accepted.
-    func requestVisitContact(_ address: String) async -> Result<String, MascotMailboxClient.Failure>
-    /// Sends the mascot on the desk to a contact's screen with a message.
-    func sendVisit(to address: String, message: String?, voiceClipUrl: String?) async -> Result<String, MascotMailboxClient.Failure>
 }
 
 struct MaskoMCPMoves: Encodable, Equatable, Sendable {
@@ -187,14 +178,14 @@ final class MaskoMCPToolbox {
     - When they ask where something is on screen, or to be shown something in an app, show it: the mascot walks over and points at it. read_guide show first.
     - When something finishes or needs them while they may be away from the terminal, tell them through the mascot. read_guide talk first.
     - Never click or type for the person. One or two mascot actions in a turn.
-    Other guides: mascots (installing, switching, making mascots; connecting agents; diagnostics), visits (other people's mascots).
+    Other guide: mascots (installing, switching, making mascots; connecting agents; diagnostics).
     """
 
     static let tools: [MaskoMCPTool] = [
         MaskoMCPTool(
             name: "read_guide", title: "Read a guide",
-            description: "How to use a group of these tools well. Topics: show, talk, mascots, visits.",
-            properties: ["topic": ["type": "string", "description": "show, talk, mascots or visits."]],
+            description: "How to use a group of these tools well. Topics: show, talk, mascots.",
+            properties: ["topic": ["type": "string", "description": "show, talk or mascots."]],
             required: ["topic"], readOnly: true
         ),
         MaskoMCPTool(
@@ -306,42 +297,6 @@ final class MaskoMCPToolbox {
             required: ["show"], readOnly: false
         ),
         MaskoMCPTool(
-            name: "visit", title: "Send a visiting mascot",
-            description: "Another mascot visits this screen with a message and returns the person's reply. Read first: read_guide visits.",
-            properties: [
-                "mascot_link": ["type": "string", "description": "The visitor's release link."],
-                "message": ["type": "string", "description": "Up to 280 characters."],
-                "from": ["type": "string", "description": "Who it is from."],
-                "voice_clip_url": ["type": "string", "description": "Optional talking clip."],
-            ],
-            required: ["mascot_link"], readOnly: false
-        ),
-        MaskoMCPTool(
-            name: "set_address", title: "Choose a visit address",
-            description: "This Mac's address for mascot visits, like @sam. Read first: read_guide visits.",
-            properties: [
-                "handle": ["type": "string", "description": "3 to 32 lowercase letters, digits, dots, dashes or underscores."],
-                "name": ["type": "string", "description": "Name shown on visits."],
-            ],
-            required: ["handle"], readOnly: false
-        ),
-        MaskoMCPTool(
-            name: "add_contact", title: "Ask to visit someone",
-            description: "Asks someone to accept visits from this Mac's mascot. Read first: read_guide visits.",
-            properties: ["address": ["type": "string", "description": "Their address, such as @alice."]],
-            required: ["address"], readOnly: false
-        ),
-        MaskoMCPTool(
-            name: "send_visit", title: "Send the mascot to someone",
-            description: "Sends the mascot with a message to a contact's screen. Read first: read_guide visits.",
-            properties: [
-                "to": ["type": "string", "description": "Their address, such as @alice."],
-                "message": ["type": "string", "description": "Up to 280 characters."],
-                "voice_clip_url": ["type": "string", "description": "Optional talking clip."],
-            ],
-            required: ["to"], readOnly: false
-        ),
-        MaskoMCPTool(
             name: "pair_remote_agent", title: "Pair a remote agent",
             description: "A code that connects an agent running on another machine, such as a Hermes on a server, to this mascot through masko.ai. Good for 10 minutes, once.",
             properties: [:], required: [], readOnly: false
@@ -388,7 +343,7 @@ final class MaskoMCPToolbox {
         case "read_guide":
             let topic = (Self.text(arguments["topic"]) ?? "").lowercased()
             guard let guide = MaskoMCPGuides.topics[topic] else {
-                return .failure("topic is show, talk, mascots or visits.")
+                return .failure("topic is show, talk or mascots.")
             }
             return MaskoMCPToolResult(text: guide)
         case "get_status":
@@ -460,29 +415,6 @@ final class MaskoMCPToolbox {
             return host.setMotionDebug(show)
                 ? MaskoMCPToolResult(text: show ? "The motion debug view is on." : "The motion debug view is off.")
                 : .failure("No mascot is on the desk.")
-        case "visit":
-            return await visit(arguments, clientName: clientName)
-        case "set_address":
-            guard let handle = Self.text(arguments["handle"]) else { return .failure("handle is required.") }
-            let address = handle.lowercased().replacingOccurrences(of: "@", with: "")
-            switch await host.setVisitAddress(handle: address, displayName: Self.text(arguments["name"])) {
-            case let .success(saved): return MaskoMCPToolResult(text: "This Mac's visit address is @\(saved).")
-            case let .failure(error): return .failure(error.message)
-            }
-        case "add_contact":
-            guard let address = Self.text(arguments["address"]) else { return .failure("address is required.") }
-            switch await host.requestVisitContact(address) {
-            case .success("accepted"): return MaskoMCPToolResult(text: "\(address) already accepts visits. Use send_visit.")
-            case .success: return MaskoMCPToolResult(text: "Asked. \(address) sees the request on their screen; send_visit works once they accept.")
-            case let .failure(error): return .failure(error.message)
-            }
-        case "send_visit":
-            guard let address = Self.text(arguments["to"]) else { return .failure("to is required.") }
-            let message = Self.text(arguments["message"]).map { String($0.prefix(Self.sayMaxCharacters)) }
-            switch await host.sendVisit(to: address, message: message, voiceClipUrl: Self.text(arguments["voice_clip_url"])) {
-            case .success: return MaskoMCPToolResult(text: "Sent. The mascot visits \(address) when their Mac is on; their answer comes back here as a visit.")
-            case let .failure(error): return .failure(error.message)
-            }
         case "list_agents":
             return Self.encoded(["agents": await host.agents()], summary: nil)
         case "connect_agent", "disconnect_agent":
@@ -590,27 +522,6 @@ final class MaskoMCPToolbox {
             }
             if !nearest.isEmpty { text += " Spelled close: \(nearest.prefix(3).map { "\"\($0)\"" }.joined(separator: ", "))." }
             return text
-        }
-    }
-
-    private func visit(_ arguments: [String: Any], clientName: String?) async -> MaskoMCPToolResult {
-        guard let link = (arguments["mascot_link"] as? String)?.trimmingCharacters(in: .whitespaces), !link.isEmpty else {
-            return .failure("mascot_link is required.")
-        }
-        if case let .failure(error) = MascotReleaseLink.parse(link) { return .failure(error.localizedDescription) }
-        let visit = MascotVisit(
-            id: UUID().uuidString,
-            fromName: (arguments["from"] as? String) ?? clientName ?? "A visitor",
-            fromAddress: nil,
-            mascotLink: link,
-            message: (arguments["message"] as? String).map { String($0.prefix(Self.sayMaxCharacters)) },
-            voiceClipUrl: arguments["voice_clip_url"] as? String
-        )
-        switch await host.visit(visit) {
-        case .ok: return MaskoMCPToolResult(text: "The visitor came and went. The person said OK.")
-        case let .reply(text): return MaskoMCPToolResult(text: "The person replied: \(text)")
-        case .timedOut: return MaskoMCPToolResult(text: "The visitor came and went. The person did not answer.")
-        case .report: return MaskoMCPToolResult(text: "The person reported this visit.")
         }
     }
 

@@ -115,8 +115,6 @@ final class AppStore {
     private let lifecycleCoordinator = AppStoreLifecycleCoordinator()
     /// The local Masko MCP behind `POST /mcp`, built in init.
     @ObservationIgnored private var mcpRouter: MaskoMCPRouter?
-    /// Contact requests and visits from other Macs, checked while the app runs.
-    @ObservationIgnored private var mailboxPoller: MascotMailboxPoller?
     /// Heartbeat and relay for agents that run elsewhere (a Hermes on a server).
     @ObservationIgnored let relayClient = AgentRelayClient()
     /// Offers to take the person to a session that waits for their approval.
@@ -1102,9 +1100,6 @@ final class AppStore {
         let host = MaskoMCPAppHost(store: self)
         let router = MaskoMCPRouter(toolbox: MaskoMCPToolbox(host: host))
         mcpRouter = router
-        let poller = MascotMailboxPoller(host: host)
-        mailboxPoller = poller
-        poller.start()
         let guide = ApprovalGuide(store: self, host: host)
         approvalGuide = guide
         guide.start()

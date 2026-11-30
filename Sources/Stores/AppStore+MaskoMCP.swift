@@ -170,49 +170,6 @@ final class MaskoMCPAppHost: MaskoMCPHost {
         )
     }
 
-
-
-    func visit(_ visit: MascotVisit) async -> MascotVisitorPresenter.Answer {
-        guard let overlay = store?.overlayManager else { return .timedOut }
-        return await overlay.visitor.present(visit) { visit, timeout in
-            let message = visit.message?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue
-                ?? "Came to say hi."
-            let result = await self.ask(
-                question: message,
-                options: MascotVisitorPresenter.cardOptions(for: visit),
-                timeout: timeout,
-                askedBy: MascotVisitorPresenter.cardHeader(for: visit)
-            )
-            return MascotVisitorPresenter.answer(from: result, for: visit)
-        }
-    }
-
-    // MARK: - Visits through masko.ai
-
-    /// The link others' Macs play this install's mascot from: the public
-    /// release when it has one, else its app link.
-    private var deskMascotLink: String? {
-        guard let store, let id = store.activeMascotId,
-              let mascot = store.mascotStore.mascots.first(where: { $0.id == id }) else { return nil }
-        if let canvasId = mascot.publicCanvasId, !canvasId.isEmpty {
-            return "https://api.masko.ai/v1/public/canvases/\(canvasId)/delivery"
-        }
-        return mascot.appDeliveryLink
-    }
-
-    func setVisitAddress(handle: String, displayName: String?) async -> Result<String, MascotMailboxClient.Failure> {
-        await MascotMailboxClient.setAddress(handle: handle, displayName: displayName, mascotLink: deskMascotLink).map(\.handle)
-    }
-
-    func requestVisitContact(_ address: String) async -> Result<String, MascotMailboxClient.Failure> {
-        await MascotMailboxClient.requestContact(address)
-    }
-
-    func sendVisit(to address: String, message: String?, voiceClipUrl: String?) async -> Result<String, MascotMailboxClient.Failure> {
-        await MascotMailboxClient.sendVisit(to: address, message: message, voiceClipUrl: voiceClipUrl, mascotLink: deskMascotLink)
-    }
-
-
     func moveMascot(to point: CGPoint) async -> MaskoMCPMoveResult {
         await direct(point) { director, target in await director.move(center: target) }
     }

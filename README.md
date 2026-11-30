@@ -64,8 +64,7 @@ JSON-RPC message to the app's `POST /mcp` with the local key, and writes the
 reply to stdout. Tools: `read_guide`, `get_status`, `get_diagnostics`,
 `list_mascots`, `use_mascot`, `remove_mascot`, `add_mascot`, `show_mascot`,
 `hide_mascot`, `say`, `ask`, `play`, `move_to`, `find_on_screen`,
-`debug_motion`, `visit`, `set_address`, `add_contact`, `send_visit`,
-`pair_remote_agent`, `list_remote_agents`, `unpair_remote_agent`,
+`debug_motion`, `pair_remote_agent`, `list_remote_agents`, `unpair_remote_agent`,
 `list_agents`, `connect_agent` and `disconnect_agent`.
 `add_mascot` takes a public canvas link, a private app link with its
 `?key=masko_app_…`, or a bare public canvas id.
@@ -95,10 +94,10 @@ on your Mac stay on your Mac. At its first launch it asks masko.ai for a free
 install token (with the app and macOS versions) and keeps it in
 `~/.masko-agent/install-token`. Then:
 
-- **masko.ai.** A check-in every minute (the app version), a check for
-  mascot visits every 20 seconds, and mascot downloads. A visit you send or
-  receive (its message, your address, contact requests) goes through
-  masko.ai. masko.ai counts installs, downloads and paired agents on its side.
+- **masko.ai.** A check-in (the app version) at launch and once a day, or
+  every minute while an agent on another computer is paired or a pairing
+  code is out, and mascot downloads. masko.ai counts installs, downloads and
+  paired agents on its side.
 - **Agents on other computers.** When you pair one (for example Hermes on a
   server), what its mascot needs goes through masko.ai: your prompts to it,
   its replies, its folder, its tools with their inputs and results

@@ -35,13 +35,13 @@ final class MaskoMCPRouterTests: XCTestCase {
         // A short router; the details are in the guides, read on demand.
         XCTAssertLessThan(instructions.count, 800)
         XCTAssertTrue(instructions.contains("read_guide"))
-        for topic in ["show", "talk", "mascots", "visits"] {
+        for topic in ["show", "talk", "mascots"] {
             XCTAssertTrue(instructions.contains(topic), topic)
         }
     }
 
     func testEveryTopicHasAGuideAndDescriptionsStayShort() async throws {
-        XCTAssertEqual(Set(MaskoMCPGuides.topics.keys), ["show", "talk", "mascots", "visits"])
+        XCTAssertEqual(Set(MaskoMCPGuides.topics.keys), ["show", "talk", "mascots"])
         XCTAssertTrue(MaskoMCPGuides.mascots.contains("mcp.masko.ai"))
         XCTAssertTrue(MaskoMCPGuides.show.contains("find_on_screen"))
         let names = MaskoMCPToolbox.tools.map(\.name)
@@ -75,8 +75,8 @@ final class MaskoMCPRouterTests: XCTestCase {
         let tools = try XCTUnwrap((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         XCTAssertEqual(tools.compactMap { $0["name"] as? String }, [
             "read_guide", "get_status", "get_diagnostics", "list_mascots", "use_mascot", "remove_mascot", "add_mascot",
-            "show_mascot", "hide_mascot", "say", "ask", "play", "move_to", "find_on_screen", "debug_motion", "visit",
-            "set_address", "add_contact", "send_visit", "pair_remote_agent", "list_remote_agents", "unpair_remote_agent", "list_agents", "connect_agent", "disconnect_agent",
+            "show_mascot", "hide_mascot", "say", "ask", "play", "move_to", "find_on_screen", "debug_motion",
+            "pair_remote_agent", "list_remote_agents", "unpair_remote_agent", "list_agents", "connect_agent", "disconnect_agent",
         ])
         for tool in tools {
             let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])

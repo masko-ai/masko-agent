@@ -4,7 +4,7 @@ import IOKit
 
 /// This install's free token, with no account: asked from masko.ai at first
 /// use, kept in `~/.masko-agent/install-token` (owner-only), and sent with
-/// every call to masko.ai (mascot downloads, heartbeat, relay, visits), so
+/// every call to masko.ai (mascot downloads, heartbeat, relay), so
 /// it is the one identifier of this running Masko Agent.
 ///
 /// One token per running app: the file also records which Mac and which app
@@ -143,8 +143,8 @@ enum AgentInstallToken {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         // `owner` (the hash, never the hardware id) lets masko.ai hand this
-        // Mac's earlier install over to the new one: its visit address,
-        // contacts and paired agents keep working after a lost token.
+        // Mac's earlier install over to the new one: its paired agents keep
+        // working after a lost token.
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
             "app_version": version ?? "dev",
             "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
