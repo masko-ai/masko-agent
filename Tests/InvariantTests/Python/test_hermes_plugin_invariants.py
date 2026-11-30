@@ -1,4 +1,4 @@
-"""Invariants I23 to I25 of the bundled Hermes plugin, driven on the real
+"""Invariants I23 to I26 of the bundled Hermes plugin, driven on the real
 module with its network calls replaced. Run by HermesPluginInvariantTests
 (swift test), or alone:
 
@@ -353,6 +353,128 @@ class I25RelaySize(unittest.TestCase):
         prompt = "x" * 20000
         body = {**self.IDS, "message": prompt, "task_subject": prompt, "payload": {"user_message": prompt}}
         self.check(plugin, body, False)
+
+
+class I26RelayCoalescing(unittest.TestCase):
+    """I26: through the relay, an event goes only when the mascot's state
+    changes, at most one per session per interval, and the latest state
+    always arrives; a card's events and questions are never held back, and
+    local delivery is unchanged.
+    HELD on 20 random event sequences over two sessions (120 with
+    SLOW_PROPERTIES), plus the stated cases."""
+
+    INTERVAL = 0.2
+
+    def coalescer(self, plugin):
+        sent = []
+        lock = threading.Lock()
+
+        def send(body):
+            with lock:
+                sent.append((time.monotonic(), body["session_id"], body["event"], plugin._mascot_state(body)))
+            return {}
+
+        return plugin._RelayCoalescer(send, interval=self.INTERVAL), sent
+
+    def settle(self, coalescer):
+        deadline = time.monotonic() + 5
+        while coalescer.outstanding() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(coalescer.outstanding(), 0)
+
+    def test_the_same_state_goes_once(self):
+        plugin = load_plugin()
+        coalescer, sent = self.coalescer(plugin)
+        for event in ("pre_llm_call", "pre_api_request", "post_api_request", "subagent_stop"):
+            coalescer.offer({"event": event, "session_id": "s"})
+            time.sleep(self.INTERVAL * 1.5)
+        self.settle(coalescer)
+        self.assertEqual([e[2] for e in sent], ["pre_llm_call"])
+
+    def test_a_burst_sends_the_first_and_then_only_the_latest(self):
+        plugin = load_plugin()
+        coalescer, sent = self.coalescer(plugin)
+        coalescer.offer({"event": "pre_llm_call", "session_id": "s"})
+        for event, tool in (("pre_tool_call", "a"), ("post_tool_call", "a"), ("pre_tool_call", "b"), ("post_llm_call", None)):
+            coalescer.offer({"event": event, "session_id": "s", "tool_name": tool})
+        self.settle(coalescer)
+        self.assertEqual([e[3] for e in sent], ["working", "idle"])
+        self.assertGreaterEqual(sent[1][0] - sent[0][0], self.INTERVAL * 0.9)
+
+    def test_a_state_back_to_the_one_shown_sends_nothing(self):
+        plugin = load_plugin()
+        coalescer, sent = self.coalescer(plugin)
+        coalescer.offer({"event": "pre_llm_call", "session_id": "s"})
+        coalescer.offer({"event": "pre_tool_call", "session_id": "s", "tool_name": "a"})
+        coalescer.offer({"event": "post_tool_call", "session_id": "s"})
+        time.sleep(self.INTERVAL * 2)
+        self.settle(coalescer)
+        self.assertEqual([e[3] for e in sent], ["working"])
+
+    def test_a_card_event_goes_at_once_after_the_held_state(self):
+        plugin = load_plugin()
+        coalescer, sent = self.coalescer(plugin)
+        coalescer.offer({"event": "pre_llm_call", "session_id": "s"})
+        coalescer.offer({"event": "pre_tool_call", "session_id": "s", "tool_name": "terminal"})
+        started = time.monotonic()
+        coalescer.offer({"event": "pre_approval_request", "session_id": "s"})
+        self.assertLess(time.monotonic() - started, self.INTERVAL / 2)
+        self.assertEqual([e[2] for e in sent], ["pre_llm_call", "pre_tool_call", "pre_approval_request"])
+        for event in ("on_human_input_request", "on_human_input_resolved"):
+            coalescer.offer({"event": event, "session_id": "s"})
+        self.assertEqual(sent[-2][2], "on_human_input_request")
+        self.assertEqual(sent[-1][2], "on_human_input_resolved")
+
+    def test_random_sequences_keep_the_rate_and_the_latest_state(self):
+        plugin = load_plugin()
+        rng = random.Random(0xC0A1)
+        events = ["pre_llm_call", "post_llm_call", "pre_tool_call", "post_tool_call",
+                  "pre_api_request", "api_request_error", "subagent_start", "on_session_start"]
+        for _ in range(120 if os.environ.get("SLOW_PROPERTIES") else 20):
+            coalescer, sent = self.coalescer(plugin)
+            last = {}
+            for _ in range(rng.randint(1, 25)):
+                session = rng.choice(["a", "b"])
+                body = {"event": rng.choice(events), "session_id": session, "tool_name": rng.choice(["x", "y"])}
+                coalescer.offer(body)
+                last[session] = plugin._mascot_state(body)
+                time.sleep(rng.choice([0, 0, 0.01, 0.05]))
+            self.settle(coalescer)
+            for session, state in last.items():
+                mine = [e for e in sent if e[1] == session]
+                self.assertTrue(mine, session)
+                self.assertEqual(mine[-1][3], state, (session, mine))
+                for before, after in zip(mine, mine[1:]):
+                    self.assertNotEqual(before[3], after[3], mine)
+                    self.assertGreaterEqual(after[0] - before[0], self.INTERVAL * 0.9, mine)
+
+    def test_a_question_goes_after_the_held_state_and_is_never_held(self):
+        plugin = load_plugin()
+        calls = []
+
+        def relay_call(path, body, timeout):
+            calls.append((path, (body.get("body") or {}).get("event")))
+            return {"status": "answered", "answer": {"answer": "ok"}} if path == "/api/relay/interactions" else {}
+
+        with mock.patch.object(plugin, "_relay_call", side_effect=relay_call):
+            plugin._post({"event": "pre_llm_call", "session_id": "s"}, "relay")
+            plugin._post({"event": "pre_tool_call", "session_id": "s", "tool_name": "a"}, "relay")
+            for _ in range(3):
+                plugin._request_interaction({"kind": "clarify", "question": "Q?", "session_id": "s"}, "relay", timeout=2)
+        self.assertEqual(calls[:3], [
+            ("/api/relay/events", "pre_llm_call"),
+            ("/api/relay/events", "pre_tool_call"),
+            ("/api/relay/interactions", None),
+        ])
+        self.assertEqual([c[0] for c in calls].count("/api/relay/interactions"), 3)
+
+    def test_local_delivery_is_not_coalesced(self):
+        with LocalEnv():
+            plugin = load_plugin()
+            with mock.patch.object(plugin.urllib.request, "urlopen", return_value=FakeResponse(b"{}")) as urlopen:
+                for _ in range(3):
+                    plugin._post({"event": "pre_api_request", "session_id": "s"}, "tok")
+            self.assertEqual(urlopen.call_count, 3)
 
 
 if __name__ == "__main__":

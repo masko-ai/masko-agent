@@ -575,9 +575,13 @@ def _cancel_on_mac_later(body: Dict[str, Any]) -> None:
 
 
 def _flush_pending_events(limit: float) -> None:
-    """Waits, at most `limit` seconds, until the events already queued are sent."""
+    """Waits, at most `limit` seconds, until the events already queued are
+    sent, the relay's held mascot states included."""
     deadline = time.monotonic() + limit
     while _PENDING.unfinished_tasks and time.monotonic() < deadline:
+        time.sleep(0.05)
+    _RELAY_EVENTS.release()
+    while _RELAY_EVENTS.outstanding() and time.monotonic() < deadline:
         time.sleep(0.05)
 
 
@@ -644,7 +648,7 @@ def _post(body: Dict[str, Any], token: str) -> None:
         if title:
             body["session_title"] = title
     if _uses_relay(token):
-        _relay_call("/api/relay/events", {"body": body}, timeout=5)
+        _RELAY_EVENTS.offer(body)
         return
     try:
         data = json.dumps(_json_safe(body), separators=(",", ":")).encode("utf-8")
@@ -660,6 +664,163 @@ def _post(body: Dict[str, Any], token: str) -> None:
         urllib.request.urlopen(request, timeout=0.4).read()
     except Exception:
         return
+
+
+# Events that open or close a card on the Mac: never held back.
+RELAY_IMMEDIATE_EVENTS = frozenset({
+    "pre_approval_request", "post_approval_response",
+    "on_human_input_request", "on_human_input_resolved",
+})
+SESSION_END_EVENTS = frozenset({"on_session_end", "on_session_finalize", "on_session_reset"})
+# At most one relay event per session in this many seconds.
+RELAY_EVENT_INTERVAL = 1.0
+RELAY_REMEMBERED_SESSIONS = 256
+
+
+def _mascot_state(body: Dict[str, Any]) -> str:
+    """What the mascot shows for this event: an event that leaves it the same
+    is not sent through the relay. The running tool is part of the state, as
+    a canvas can react to a tool by name."""
+    event = body.get("event")
+    if event == "on_session_start":
+        return "started"
+    if event in SESSION_END_EVENTS:
+        return "ended"
+    if event == "post_llm_call":
+        return "idle"
+    if event == "api_request_error":
+        return "error"
+    if event == "pre_tool_call":
+        return f"tool:{body.get('tool_name') or ''}"
+    if event == "post_tool_call":
+        payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
+        status = str(body.get("status") or "").lower()
+        if status in ("error", "failed", "failure", "cancelled", "canceled") or payload.get("error") is not None:
+            return "tool_failed"
+        return "working"
+    if event == "subagent_start":
+        return "subagent"
+    if event in RELAY_IMMEDIATE_EVENTS:
+        return str(event)
+    # pre_llm_call, the api requests and subagent_stop: working on the turn.
+    return "working"
+
+
+class _RelayCoalescer:
+    """Sends relay events only when the mascot's state changes, at most one
+    per session every `interval` seconds; the latest state wins. A card's
+    events go at once, after the state held before them. Local delivery to
+    the Mac's own app never comes here.
+
+    Thread-safe: `offer` runs on the plugin's worker, `release` on Hermes's
+    thread before a question, and held events are sent by one daemon thread.
+    One send at a time per session, so a session's events keep their order."""
+
+    def __init__(self, send, interval: float = RELAY_EVENT_INTERVAL, clock=time.monotonic):
+        self._send = send
+        self._interval = interval
+        self._clock = clock
+        self._lock = threading.Condition()
+        self._sent_state: Dict[str, str] = {}
+        self._sent_at: Dict[str, float] = {}
+        self._held: Dict[str, Dict[str, Any]] = {}
+        self._busy: set[str] = set()
+        self._thread_started = False
+
+    def offer(self, body: Dict[str, Any]) -> None:
+        session = str(body.get("session_id") or "")
+        state = _mascot_state(body)
+        with self._lock:
+            if body.get("event") in RELAY_IMMEDIATE_EVENTS:
+                while session in self._busy:
+                    self._lock.wait()
+                batch = [b for b in (self._held.pop(session, None), body) if b is not None]
+            elif state == self._sent_state.get(session) and session not in self._busy:
+                # Back to what the Mac already shows: nothing to send.
+                self._held.pop(session, None)
+                return
+            elif (session in self._held or session in self._busy
+                  or self._clock() - self._sent_at.get(session, float("-inf")) < self._interval):
+                self._held[session] = body
+                self._start_thread()
+                self._lock.notify_all()
+                return
+            else:
+                batch = [body]
+            self._busy.add(session)
+            self._sent_at[session] = self._clock()
+        self._deliver(session, batch)
+
+    def release(self) -> None:
+        """Sends every held event now (before a question goes out)."""
+        with self._lock:
+            for session in self._held:
+                self._sent_at[session] = float("-inf")
+            if self._held:
+                self._start_thread()
+                self._lock.notify_all()
+
+    def outstanding(self) -> int:
+        with self._lock:
+            return len(self._held) + len(self._busy)
+
+    def _deliver(self, session: str, batch: list) -> None:
+        try:
+            for body in batch:
+                try:
+                    sent = self._send(body) is not None
+                except Exception:
+                    sent = False
+                with self._lock:
+                    if body.get("event") in SESSION_END_EVENTS:
+                        self._sent_state.pop(session, None)
+                    elif sent:
+                        # A failed send is not remembered, so the state goes again.
+                        self._sent_state[session] = _mascot_state(body)
+                        while len(self._sent_state) > RELAY_REMEMBERED_SESSIONS:
+                            self._sent_state.pop(next(iter(self._sent_state)))
+        finally:
+            with self._lock:
+                self._busy.discard(session)
+                self._sent_at[session] = self._clock()
+                while len(self._sent_at) > RELAY_REMEMBERED_SESSIONS and not self._held:
+                    self._sent_at.pop(next(iter(self._sent_at)))
+                self._lock.notify_all()
+
+    def _start_thread(self) -> None:
+        if not self._thread_started:
+            self._thread_started = True
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                due = None
+                while due is None:
+                    now = self._clock()
+                    wait = None
+                    for session in self._held:
+                        if session in self._busy:
+                            continue
+                        left = self._sent_at.get(session, float("-inf")) + self._interval - now
+                        if left <= 0:
+                            due = session
+                            break
+                        wait = left if wait is None else min(wait, left)
+                    if due is None:
+                        self._lock.wait(timeout=wait)
+                body = self._held.pop(due)
+                if _mascot_state(body) == self._sent_state.get(due):
+                    continue
+                self._busy.add(due)
+                self._sent_at[due] = now
+            try:
+                self._deliver(due, [body])
+            except Exception:
+                pass
+
+
+_RELAY_EVENTS = _RelayCoalescer(lambda body: _relay_call("/api/relay/events", {"body": body}, timeout=5))
 
 
 def _session_title(session_id: str) -> str | None:
