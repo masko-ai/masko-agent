@@ -26,4 +26,25 @@ final class AgentInstallTokenTests: XCTestCase {
         XCTAssertEqual(AgentInstallToken.owner.count, 64)
         XCTAssertEqual(AgentInstallToken.owner, AgentInstallToken.owner)
     }
+
+    /// Several calls refused at once: a late refusal of the old token must not
+    /// drop the new one an earlier call already got (each drop issued another
+    /// install on masko.ai).
+    func testALateRefusalOfTheOldTokenKeepsTheNewOne() async {
+        let old = "mai_" + String(repeating: "o", count: 43)
+        AgentInstallToken.useForTesting(token)
+        defer { AgentInstallToken.useForTesting(nil) }
+        AgentInstallToken.forget(old)
+        let current = await AgentInstallToken.current()
+        XCTAssertEqual(current, token)
+    }
+
+    func testRefusingTheCurrentTokenDropsIt() {
+        AgentInstallToken.useForTesting(token)
+        defer { AgentInstallToken.useForTesting(nil) }
+        AgentInstallToken.forget(token)
+        AgentInstallToken.forget(token)
+        // Nothing cached and no file in the test home: dropped.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AgentInstallToken.fileURL.path))
+    }
 }

@@ -70,14 +70,16 @@ enum AgentInstallToken {
         return await task.value
     }
 
-    /// masko.ai no longer knows the token (revoked, or another server): drop
-    /// it so the next call asks for a new one.
-    static func forget() {
+    /// masko.ai no longer knows `rejected` (revoked, or another server): drop
+    /// it so the next call asks for a new one. Only that token: when several
+    /// calls are refused at once, a late one must not drop the new token an
+    /// earlier one already got, or every refusal would issue another install.
+    static func forget(_ rejected: String) {
         lock.withLock {
+            guard (cached ?? readStored()) == rejected else { return }
             cached = nil
-            pending = nil
+            try? FileManager.default.removeItem(at: fileURL)
         }
-        try? FileManager.default.removeItem(at: fileURL)
     }
 
     #if DEBUG

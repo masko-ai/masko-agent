@@ -122,7 +122,7 @@ enum MascotMailboxClient {
             return .failure(Failure(message: "masko.ai cannot be reached."))
         }
         if http.statusCode == 401, http.value(forHTTPHeaderField: AgentInstallToken.requiredHeader) != nil, !retried {
-            AgentInstallToken.forget()
+            AgentInstallToken.forget(token)
             return await send(method, path, body: body, retried: true)
         }
         return decode(data, status: http.statusCode)

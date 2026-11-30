@@ -249,7 +249,7 @@ enum PublicCanvasReleaseClient {
             let tokenRefused = (response as? HTTPURLResponse)?
                 .value(forHTTPHeaderField: AgentInstallToken.requiredHeader) != nil
             if status == 401, tokenRefused, attempt == 0 {
-                AgentInstallToken.forget()
+                AgentInstallToken.forget(token)
                 continue
             }
             // A 404 that is not Masko's JSON answer: the route is missing on

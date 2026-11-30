@@ -138,7 +138,7 @@ final class AgentRelayClient {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 401, http.value(forHTTPHeaderField: AgentInstallToken.requiredHeader) != nil {
-            RelayInstallToken.forget(baseURL: baseURL)
+            RelayInstallToken.forget(token, baseURL: baseURL)
             return nil
         }
         guard (200..<300).contains(http.statusCode),
@@ -258,9 +258,12 @@ enum RelayInstallToken {
         return token
     }
 
-    static func forget(baseURL: String) {
-        if baseURL == Constants.agentServiceBaseURL { AgentInstallToken.forget(); return }
-        try? FileManager.default.removeItem(at: fileURL(baseURL: baseURL))
+    static func forget(_ rejected: String, baseURL: String) {
+        if baseURL == Constants.agentServiceBaseURL { AgentInstallToken.forget(rejected); return }
+        let file = fileURL(baseURL: baseURL)
+        let stored = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stored == rejected else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 
     private static func fileURL(baseURL: String) -> URL {
