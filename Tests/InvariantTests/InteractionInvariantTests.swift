@@ -117,7 +117,8 @@ final class InteractionInvariantTests: XCTestCase {
     /// (4 x 4680 runs, 100 s) also passed once; it is not run every time.
     func testI01_EveryCardEndsWithExactlyOneOutcome_exhaustiveUpTo3Actions() throws {
         for kind in CardKind.allCases {
-            for actions in Self.sequences(of: Action.allCases, upTo: 3) {
+            // Length 2 by default (2.5 s less); SLOW_PROPERTIES runs length 3.
+            for actions in Self.sequences(of: Action.allCases, upTo: PropertySeeds.bound(fast: 2, full: 3)) {
                 try checkOutcomes(kind, actions)
             }
         }
@@ -516,7 +517,8 @@ final class InteractionInvariantTests: XCTestCase {
     /// (1554 per agent, 21 s) also passed once.
     func testI05_ATombstoneOnlyDropsTheCardOfAnAnsweredCall_exhaustiveUpTo3() {
         for spec in AgentAppSpec.all where spec.permissions?.dismissOnCacheWhileActive == false {
-            for events in Self.sequences(of: ToolEvent.allCases, upTo: 3) {
+            // Length 2 by default; SLOW_PROPERTIES runs length 3.
+            for events in Self.sequences(of: ToolEvent.allCases, upTo: PropertySeeds.bound(fast: 2, full: 3)) {
                 let dropped = wronglyDropped(events, spec: spec)
                 XCTAssertTrue(dropped.isEmpty, "\(spec.id) \(events) dropped \(dropped)")
             }

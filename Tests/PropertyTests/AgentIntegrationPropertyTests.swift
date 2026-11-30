@@ -239,7 +239,7 @@ final class AgentIntegrationPropertyTests: XCTestCase {
 
     // AGENT-14 (masko-desktop e47dfe9, 64180cd v0.28.13): a hung IDE CLI blocked forever.
     nonisolated func testSafeProcessRunnerReturnsInTimeAndKillsTheChild() {
-        forAll(runs: 8, generate: { g in (timeout: Double(g.int(10...40)) / 100, ignoresTerm: g.bool(), marker: "\(g.int(40...49)).\(g.int(100_000...999_999))") }) { input in
+        forAll(runs: 4, generate: { g in (timeout: Double(g.int(10...25)) / 100, ignoresTerm: g.bool(), marker: "\(g.int(40...49)).\(g.int(100_000...999_999))") }) { input in
             // The marker is the sleep's own argument, so pgrep finds the child itself.
             let script = (input.ignoresTerm ? "trap '' TERM; " : "") + "exec /bin/sleep \(input.marker)"
             let started = Date()

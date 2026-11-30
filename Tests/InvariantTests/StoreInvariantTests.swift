@@ -79,7 +79,8 @@ final class StoreInvariantTests: XCTestCase {
     /// between, counts again (the window is the only guard for agents whose
     /// prompt is never reported).
     func testI33_OneToastPerTurn_exhaustiveUpTo5() throws {
-        let inputs = Self.sequences(of: TurnInput.allCases, upTo: 5)
+        // Length 4 by default; SLOW_PROPERTIES runs length 5.
+        let inputs = Self.sequences(of: TurnInput.allCases, upTo: PropertySeeds.bound(fast: 4, full: 5))
         for sequence in inputs where !sequence.isEmpty {
             for gaps in Self.sequences(of: [0.5, 10, 20] as [TimeInterval], upTo: sequence.count - 1)
             where gaps.count == sequence.count - 1 {

@@ -8,7 +8,9 @@ import XCTest
 // so the suite never flakes. On failure the message names the case seed and
 // the input; replay that one case with
 //   PROPERTY_REPLAY=<case seed> swift test --filter <test name>
-// and widen a run with PROPERTY_RUNS=<count>.
+// and widen a run with PROPERTY_RUNS=<count>. By default a property runs a
+// quarter of its requested count and exhaustive checks use a shorter bound;
+// SLOW_PROPERTIES=1 swift test runs them in full.
 
 /// SplitMix64: tiny, fast and good enough to spread test inputs.
 struct SplitMix64: RandomNumberGenerator {
@@ -166,8 +168,27 @@ enum PropertySeeds {
         return raw.hasPrefix("0x") ? UInt64(raw.dropFirst(2), radix: 16) : UInt64(raw)
     }
 
+    /// True when `SLOW_PROPERTIES` is set: every property runs its full
+    /// requested count and every exhaustive check its full bound.
+    static var slow: Bool {
+        ProcessInfo.processInfo.environment["SLOW_PROPERTIES"] != nil
+    }
+
+    /// `PROPERTY_RUNS` when set. Otherwise the requested count with
+    /// `SLOW_PROPERTIES`, and a quarter of it (at least 10) by default, so an
+    /// everyday `swift test` stays fast.
     static func runs(_ requested: Int) -> Int {
-        ProcessInfo.processInfo.environment["PROPERTY_RUNS"].flatMap(Int.init) ?? requested
+        if let forced = ProcessInfo.processInfo.environment["PROPERTY_RUNS"].flatMap(Int.init) {
+            return forced
+        }
+        if slow || requested <= 10 { return requested }
+        return max(10, requested / 4)
+    }
+
+    /// The length bound of an exhaustive check: `fast` by default, `full`
+    /// with `SLOW_PROPERTIES`.
+    static func bound(fast: Int, full: Int) -> Int {
+        slow ? full : fast
     }
 
     /// Every (case seed) to run: `runs` cases spread over the seed list.

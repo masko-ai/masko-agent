@@ -12,6 +12,19 @@ final class HermesPluginInvariantTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-I", script.path]
+        // An empty home: the plugin reads ~/.masko-agent and ~/.hermes, and
+        // must not reach a running Masko Agent or the relay (the script also
+        // sets this itself when run alone).
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("hermes-home-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        var environment = ProcessInfo.processInfo.environment
+        for name in ["MASKO_AGENT_API_TOKEN", "MASKO_AGENT_URL", "MASKO_AGENT_PORT", "MASKO_RELAY_URL", "MASKO_RELAY_KEY"] {
+            environment.removeValue(forKey: name)
+        }
+        environment["HOME"] = home.path
+        environment["HERMES_HOME"] = home.appendingPathComponent(".hermes").path
+        process.environment = environment
         // A file, not a pipe: a full pipe would block the checks.
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("hermes-plugin-\(UUID().uuidString).log")
         FileManager.default.createFile(atPath: log.path, contents: nil)

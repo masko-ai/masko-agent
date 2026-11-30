@@ -241,8 +241,11 @@ guard let listeningPort = port else {
     exit(0)
 }
 
-// Same answer when the port file was left behind by a Masko that is gone.
-guard !portFileOwnerHasStopped() else {
+// Same answer when the port file was left behind by a Masko that is gone,
+// for events that do not wait. A permission request still waits for a
+// healthy server below: a Masko reopened right after a crash may be starting.
+let waitsForServer = eventName == "PermissionRequest" && sourceTag != "kimi-code"
+guard waitsForServer || !portFileOwnerHasStopped() else {
     log("Skipped: \(eventName) Masko is not running (port file left behind)")
     exit(0)
 }

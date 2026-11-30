@@ -188,7 +188,8 @@ final class ConnectorInvariantTests: XCTestCase {
     /// transport in the map, and a replaced Hermes question's late close
     /// removed its successor.
     func testI27_TheMapHoldsExactlyTheOpenRequests_exhaustiveUpTo3() async throws {
-        for ops in Self.sequences(of: MapOp.alphabet, upTo: 3) {
+        // Length 2 by default; SLOW_PROPERTIES runs length 3.
+        for ops in Self.sequences(of: MapOp.alphabet, upTo: PropertySeeds.bound(fast: 2, full: 3)) {
             try await runHermes(ops)
             try await runOpenCode(ops, kind: "question")
             try await runOpenCode(ops, kind: "permission")

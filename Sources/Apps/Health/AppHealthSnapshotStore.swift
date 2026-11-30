@@ -5,6 +5,8 @@ import Foundation
 final class AppHealthSnapshotStore {
     private let probesById: [String: any AppHealthProbe]
     private let probeTimeout: TimeInterval
+    /// Waits out a probe's timeout. Tests replace it to fire timeouts on cue.
+    private let waitForTimeout: @Sendable (TimeInterval) async -> Void
     private var tasksById: [String: Task<Void, Never>] = [:]
     private var generationsById: [String: Int] = [:]
 
@@ -13,10 +15,14 @@ final class AppHealthSnapshotStore {
 
     init(
         probes: [any AppHealthProbe] = [],
-        probeTimeout: TimeInterval = 2.0
+        probeTimeout: TimeInterval = 2.0,
+        waitForTimeout: @escaping @Sendable (TimeInterval) async -> Void = { timeout in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
+        }
     ) {
         self.probesById = Dictionary(uniqueKeysWithValues: probes.map { ($0.appId, $0) })
         self.probeTimeout = probeTimeout
+        self.waitForTimeout = waitForTimeout
     }
 
     func refresh(appIds: [String], reason: AppHealthRefreshReason) {
@@ -40,11 +46,13 @@ final class AppHealthSnapshotStore {
         publish(.checking(appId: appId, previousStatus: previousStatus, reason: reason))
 
         let timeout = probeTimeout
+        let waitForTimeout = waitForTimeout
         tasksById[appId] = Task(priority: .utility) { [weak self] in
             let snapshot = await Self.runProbe(
                 probe,
                 reason: reason,
                 timeout: timeout,
+                waitForTimeout: waitForTimeout,
                 previousStatus: previousStatus
             )
             await MainActor.run {
@@ -57,6 +65,7 @@ final class AppHealthSnapshotStore {
         _ probe: any AppHealthProbe,
         reason: AppHealthRefreshReason,
         timeout: TimeInterval,
+        waitForTimeout: @escaping @Sendable (TimeInterval) async -> Void,
         previousStatus: SystemAppOverviewStatus?
     ) async -> AppHealthSnapshot {
         DiagnosticBreadcrumbs.mark("app_health.probe.begin", [
@@ -68,8 +77,8 @@ final class AppHealthSnapshotStore {
             await race.complete(await probe.snapshot(reason: reason))
         }
         let timeoutTask = Task {
-            let nanoseconds = UInt64(max(0, timeout) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: nanoseconds)
+            await waitForTimeout(timeout)
+            guard !Task.isCancelled else { return }
             await race.complete(.timedOut(
                 appId: probe.appId,
                 previousStatus: previousStatus,

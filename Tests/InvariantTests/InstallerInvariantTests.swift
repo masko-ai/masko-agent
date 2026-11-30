@@ -139,9 +139,15 @@ final class InstallerInvariantTests: XCTestCase {
         let foreign: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "/company/policy-check"]]]
         let mixed = HookInstaller.installingHooks(in: ["hooks": ["PreToolUse": ["note", foreign]]], agent: claude)
 
-        XCTExpectFailure("OPEN I16: edge files do not round trip") {
+        // One expected failure per open bug, so a fix or a new break in any
+        // one of them shows.
+        XCTExpectFailure("OPEN I16: Cursor {} comes back as {\"version\": 1}") {
             XCTAssertTrue(Self.same(cursorBack, [String: Any]()), "Cursor {} came back as \(cursorBack)")
+        }
+        XCTExpectFailure("OPEN I16: {\"hooks\": {}} comes back as {}") {
             XCTAssertTrue(Self.same(claudeBack, ["hooks": [String: Any]()]), "{\"hooks\":{}} came back as \(claudeBack)")
+        }
+        XCTExpectFailure("OPEN I16: a foreign entry next to a non-object entry is dropped") {
             XCTAssertEqual(Self.foreignCommands(in: mixed)["PreToolUse"], ["/company/policy-check"], "a foreign entry was dropped")
         }
     }
@@ -216,8 +222,10 @@ final class InstallerInvariantTests: XCTestCase {
         let installed = try KimiHookInstaller.installingManagedHooks(in: "", managedCommand: Self.kimiCommand)
         let tail = "# other tool\n[[hooks]]\nevent = \"Stop\"\ncommand = \"/usr/bin/other\"\n"
         let removed = try KimiHookInstaller.removingManagedHooks(from: installed + tail, managedCommand: Self.kimiCommand)
-        XCTExpectFailure("OPEN I17: separators and a neighbor's comment") {
+        XCTExpectFailure("OPEN I17: a text without a final line end gets separators") {
             XCTAssertEqual(plain, "a = 1")
+        }
+        XCTExpectFailure("OPEN I17: a neighbor's comment is removed with our table") {
             XCTAssertEqual(removed, tail)
         }
     }
@@ -319,8 +327,10 @@ final class InstallerInvariantTests: XCTestCase {
             try GrokHookInstaller.uninstall()
             let after = try String(contentsOfFile: config, encoding: .utf8)
             let dotted = try GrokHookInstaller.enablingLeaderMode(in: "cli.theme = \"dark\"\n")
-            XCTExpectFailure("OPEN I18: leader kept after uninstall; dotted cli keys") {
+            XCTExpectFailure("OPEN I18: use_leader is kept after uninstall") {
                 XCTAssertEqual(after, original)
+            }
+            XCTExpectFailure("OPEN I18: dotted cli keys get a second cli table (invalid TOML)") {
                 XCTAssertEqual(Self.headerCount(dotted), 0, "a [cli] table next to dotted cli keys: \(dotted)")
             }
         }
@@ -482,10 +492,16 @@ final class InstallerInvariantTests: XCTestCase {
         try stripped.write(toFile: toml, atomically: true, encoding: .utf8)
         let refusedForever = (try? registrar.registerMascotMCP(for: .codex)) == nil
 
-        XCTExpectFailure("OPEN I19: final newline, absent file, empty server map, markers removed by another tool") {
+        XCTExpectFailure("OPEN I19: a text without a final line end does not come back") {
             XCTAssertEqual(noFinalNewline, "a = 1")
+        }
+        XCTExpectFailure("OPEN I19: an absent file is left behind") {
             XCTAssertFalse(absentExists)
+        }
+        XCTExpectFailure("OPEN I19: an empty server map is left behind") {
             XCTAssertTrue(Self.same(jsonBack, [String: Any]()), "\(jsonBack)")
+        }
+        XCTExpectFailure("OPEN I19: register is refused forever once another tool strips our markers") {
             XCTAssertFalse(refusedForever)
         }
     }

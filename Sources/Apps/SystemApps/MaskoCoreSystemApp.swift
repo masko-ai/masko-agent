@@ -23,10 +23,11 @@ final class MaskoCoreSystemApp: MaskoSystemApp {
     private static let heldShakePriority = 74.0
     private static let dropReleasePriority = 70.0
     private static let dropReleaseTTL: TimeInterval = 2.5
-    private static let heldShakeEndSettleDelay: TimeInterval = 0.05
+    static let defaultHeldShakeEndSettleDelay: TimeInterval = 0.05
 
     let id = MaskoCoreSystemApp.appID
     private let hapticRepeatInterval: TimeInterval
+    private let heldShakeEndSettleDelay: TimeInterval
     private let isContinuousGrabHapticsEnabled: () -> Bool
     private let makeHapticRepeatTask: @MainActor (TimeInterval, HapticsContext) -> Task<Void, Never>
     private var hapticRepeatTask: Task<Void, Never>?
@@ -37,6 +38,7 @@ final class MaskoCoreSystemApp: MaskoSystemApp {
 
     init(
         hapticRepeatInterval: TimeInterval = 0.45,
+        heldShakeEndSettleDelay: TimeInterval = MaskoCoreSystemApp.defaultHeldShakeEndSettleDelay,
         isContinuousGrabHapticsEnabled: @escaping () -> Bool = {
             UserDefaults.app.object(forKey: "mascotContinuousGrabHapticsEnabled") as? Bool ?? false
         },
@@ -51,6 +53,7 @@ final class MaskoCoreSystemApp: MaskoSystemApp {
         }
     ) {
         self.hapticRepeatInterval = hapticRepeatInterval
+        self.heldShakeEndSettleDelay = heldShakeEndSettleDelay
         self.isContinuousGrabHapticsEnabled = isContinuousGrabHapticsEnabled
         self.makeHapticRepeatTask = makeHapticRepeatTask
     }
@@ -186,7 +189,7 @@ final class MaskoCoreSystemApp: MaskoSystemApp {
         isHeldShaking = false
         guard hasActiveGrabBehavior else { return }
         heldShakeEndTask?.cancel()
-        let delay = Self.heldShakeEndSettleDelay
+        let delay = heldShakeEndSettleDelay
         heldShakeEndTask = Task { @MainActor [weak self, context] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled else { return }
@@ -195,6 +198,11 @@ final class MaskoCoreSystemApp: MaskoSystemApp {
             guard self.hasActiveGrabBehavior, !self.isHeldShaking else { return }
             self.requestHeldContactAfterSettledShakeEnd(context)
         }
+    }
+
+    /// Waits for a pending shake end to settle (tests).
+    func settlePendingShakeEnd() async {
+        await heldShakeEndTask?.value
     }
 
     private func requestHeldContactAfterSettledShakeEnd(_ context: AppRuntimeContext) {

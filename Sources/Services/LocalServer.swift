@@ -644,12 +644,14 @@ final class LocalServer {
                 at: Self.runtimePortDirectory,
                 withIntermediateDirectories: true
             )
-            try "\(port)".write(to: Self.runtimePortFile, atomically: true, encoding: .utf8)
+            // The owner goes first: a new port file is never paired with the
+            // previous, stopped owner.
             try Self.currentProcessIdentifier.write(
                 to: Self.runtimePortOwnerFile,
                 atomically: true,
                 encoding: .utf8
             )
+            try "\(port)".write(to: Self.runtimePortFile, atomically: true, encoding: .utf8)
         } catch {
             print("[masko-agent] Failed to write hook port file: \(error)")
         }

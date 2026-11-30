@@ -102,6 +102,36 @@ final class HookSenderPropertyTests: XCTestCase {
         }
     }
 
+    /// A port file whose owner has stopped: events that do not wait leave at
+    /// once, and a permission request still waits for a Masko that may be
+    /// starting again (it re-reads the port file meanwhile).
+    func testAPortFileLeftBehindSkipsOnlyEventsThatDoNotWait() throws {
+        let finished = Process()
+        finished.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try finished.run()
+        finished.waitUntilExit()
+        try "\(try CaptureServer.unusedPort())\n".write(to: maskoFolder.appendingPathComponent("port"), atomically: true, encoding: .utf8)
+        try "\(finished.processIdentifier)".write(to: maskoFolder.appendingPathComponent("port-owner"), atomically: true, encoding: .utf8)
+        let logFile = maskoFolder.appendingPathComponent("hook-sender.log")
+        for event in ["PreToolUse", "PermissionRequest"] {
+            try? FileManager.default.removeItem(at: logFile)
+            let run = try HookSenderRun.run(
+                home: home,
+                arguments: ["--source", "claude-code"],
+                stdin: Self.payload(event: event, sessionId: "s-3", source: nil)
+            )
+            XCTAssertEqual(run.status, 0, event)
+            XCTAssertTrue(run.stdout.isEmpty, event)
+            let log = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+            if event == "PermissionRequest" {
+                XCTAssertTrue(log.contains("PermissionRequest dropped: server not healthy"), log)
+            } else {
+                XCTAssertTrue(log.contains("Skipped: \(event) Masko is not running (port file left behind)"), log)
+                XCTAssertLessThan(run.seconds, 1.0, event)
+            }
+        }
+    }
+
     // HOOK-14 (masko-desktop 27b62d1, v0.16.3): the walk stored the terminal's parent instead of the terminal.
     func testTheTerminalPidIsTheTerminalProcessItselfForAnyProcessChain() throws {
         let server = try CaptureServer().start()

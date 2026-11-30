@@ -43,22 +43,67 @@ enum ClaudeDesktopSession {
     /// The app's id for a Claude Code session (`cliSessionId` in its file),
     /// for sessions whose hooks did not carry it (started before Masko
     /// learned to read it). Scans the app's files at most once a minute.
+    ///
+    /// Blocks for the whole scan (hundreds of ms on a busy Mac): call it off
+    /// the main thread, or use `hostSessionIdWithoutWaiting`.
     static func hostSessionId(forCliSessionId cliSessionId: String, root: URL = sessionsRoot) -> String? {
         lock.lock()
-        defer { lock.unlock() }
-        if let known = cliIndex[cliSessionId] { return known }
+        if let known = cliIndex[cliSessionId] {
+            lock.unlock()
+            return known
+        }
         // A session not found once (Claude Code in a terminal) is never
         // looked up again: each scan reads every file of the app's folder.
         guard !cliMisses.contains(cliSessionId),
-              Date().timeIntervalSince(cliIndexBuiltAt) > 60 else { return nil }
+              Date().timeIntervalSince(cliIndexBuiltAt) > 60 else {
+            lock.unlock()
+            return nil
+        }
         cliIndexBuiltAt = Date()
-        defer { if cliIndex[cliSessionId] == nil { cliMisses.insert(cliSessionId) } }
-        for entry in sessionIds(in: root, reusing: &scannedFiles) {
+        var cache = scannedFiles
+        lock.unlock()
+
+        // The lock is not held while the files are read: `sessionFile` takes
+        // it on the main thread. A second scan cannot start meanwhile, since
+        // `cliIndexBuiltAt` was set above.
+        let entries = sessionIds(in: root, reusing: &cache)
+
+        lock.lock()
+        defer { lock.unlock() }
+        scannedFiles = cache
+        for entry in entries {
             cliIndex[entry.cli] = entry.host
             fileCache[entry.host] = entry.file
         }
+        if cliIndex[cliSessionId] == nil { cliMisses.insert(cliSessionId) }
         return cliIndex[cliSessionId]
     }
+
+    /// `hostSessionId(forCliSessionId:)` without waiting: the id when an
+    /// earlier scan found it, else nil, and a due scan runs on a background
+    /// queue and hands a found id to `found` on the main queue.
+    ///
+    /// Performance: a terminal Claude Code session's first event used to
+    /// run the scan on the main thread, freezing the mascot.
+    static func hostSessionIdWithoutWaiting(
+        forCliSessionId cliSessionId: String,
+        root: URL = sessionsRoot,
+        found: @escaping (String) -> Void
+    ) -> String? {
+        lock.lock()
+        let known = cliIndex[cliSessionId]
+        let missed = cliMisses.contains(cliSessionId)
+        lock.unlock()
+        if let known { return known }
+        guard !missed else { return nil }
+        scanQueue.async {
+            guard let host = hostSessionId(forCliSessionId: cliSessionId, root: root) else { return }
+            DispatchQueue.main.async { found(host) }
+        }
+        return nil
+    }
+
+    private static let scanQueue = DispatchQueue(label: "ai.masko.agent.claude-desktop-scan", qos: .utility)
 
     /// The ids of a conversation file: what one scan learns from it.
     struct SessionIds: Equatable {

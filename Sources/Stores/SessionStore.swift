@@ -196,9 +196,7 @@ final class SessionStore {
         // Name the Claude app conversations restored without a title.
         for i in sessions.indices
         where sessions[i].status == .active && sessions[i].agentSource == .claudeCode && sessions[i].title == nil {
-            if sessions[i].hostSessionId == nil {
-                sessions[i].hostSessionId = ClaudeDesktopSession.hostSessionId(forCliSessionId: sessions[i].id)
-            }
+            lookUpHostSessionId(&sessions[i])
             if let host = sessions[i].hostSessionId, let title = ClaudeDesktopSession.title(hostSessionId: host) {
                 sessions[i].title = title
                 needsPersist = true
@@ -368,9 +366,7 @@ final class SessionStore {
     /// the session. The agent's title is read when the session starts, when a
     /// message arrives and when a turn ends, not on every tool event.
     private func refreshTitle(_ session: inout AgentSession, event: AgentSessionEvent) {
-        if session.hostSessionId == nil, session.agentSource == .claudeCode {
-            session.hostSessionId = ClaudeDesktopSession.hostSessionId(forCliSessionId: session.id)
-        }
+        lookUpHostSessionId(&session)
         if let sent = event.agentTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sent.isEmpty {
             session.title = sent
             return
@@ -388,6 +384,33 @@ final class SessionStore {
                   hostSessionId: session.hostSessionId
               ) else { return }
         session.title = agentTitle
+    }
+
+    /// Fills a Claude Code session's Claude app id when an earlier scan of
+    /// the app's files knows it. Otherwise the scan runs in the background
+    /// and `fillHostSessionId` names the session when it finishes.
+    private func lookUpHostSessionId(_ session: inout AgentSession) {
+        guard session.hostSessionId == nil, session.agentSource == .claudeCode else { return }
+        let sessionId = session.id
+        session.hostSessionId = ClaudeDesktopSession.hostSessionIdWithoutWaiting(
+            forCliSessionId: sessionId
+        ) { [weak self] host in
+            self?.fillHostSessionId(host, sessionId: sessionId)
+        }
+    }
+
+    private func fillHostSessionId(_ host: String, sessionId: String) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionId }),
+              sessions[index].hostSessionId == nil else { return }
+        sessions[index].hostSessionId = host
+        if let title = AgentSessionTitles.agentTitle(
+            source: sessions[index].agentSource,
+            sessionId: sessionId,
+            hostSessionId: host
+        ) {
+            sessions[index].title = title
+        }
+        persist()
     }
 
     func recordSessionEvent(_ event: AgentSessionEvent) {

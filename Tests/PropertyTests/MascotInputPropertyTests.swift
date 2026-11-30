@@ -403,7 +403,7 @@ final class MascotInputPropertyTests: XCTestCase {
         await forAllAsync(runs: 60, generate: { g in g.array(1...10) { g in g.pick(Signal.allCases) } }) { signals in
             let control = AppRuntimeMascotControl(publish: { _ in }, placeMascot: { _, _ in }, supportsInput: { _ in true })
             let context = AppRuntimeContext(mascot: control.context(for: MaskoCoreSystemApp.appID), interactions: .noop, haptics: .noop, agent: .noop)
-            let app = MaskoCoreSystemApp(isContinuousGrabHapticsEnabled: { false })
+            let app = MaskoCoreSystemApp(heldShakeEndSettleDelay: 0, isContinuousGrabHapticsEnabled: { false })
             defer { app.stop() }
             var holding = false
             for signal in signals {
@@ -418,8 +418,8 @@ final class MascotInputPropertyTests: XCTestCase {
                 case .hoverEnd: app.onInput(MaskoCoreSystemApp.hoveringInputName, value: .bool(false), context: context)
                 }
             }
-            // A shake end settles after 50 ms.
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            // A shake end settles after a delay (0 here); wait for it.
+            await app.settlePendingShakeEnd()
             let heldFamilies: Set<MascotBehaviorFamily> = [.heldContact, .heldShake]
             let held = control.activeRequests.filter { $0.family.map(heldFamilies.contains) == true }
             if !holding {

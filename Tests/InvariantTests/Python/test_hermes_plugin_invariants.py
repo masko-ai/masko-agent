@@ -14,12 +14,27 @@ import json
 import os
 import random
 import socket
+import tempfile
 import threading
 import time
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
+
+# The plugin reads ~/.masko-agent (token, port) and ~/.hermes (relay key,
+# state.db). Point both at an empty folder so no check reads the owner's
+# files or reaches a running Masko Agent or the production relay.
+_HOME = tempfile.mkdtemp(prefix="masko-hermes-checks-")
+os.environ["HOME"] = _HOME
+os.environ["HERMES_HOME"] = os.path.join(_HOME, ".hermes")
+for _name in ("MASKO_AGENT_API_TOKEN", "MASKO_AGENT_URL", "MASKO_AGENT_PORT",
+              "MASKO_RELAY_URL", "MASKO_RELAY_KEY"):
+    os.environ.pop(_name, None)
+
+# The 6 s approval case runs only with SLOW_PROPERTIES (as the Swift
+# property tests' full runs do).
+APPROVAL_TIMEOUTS = (3, 6) if os.environ.get("SLOW_PROPERTIES") else (3,)
 
 PLUGIN = (
     Path(__file__).resolve().parents[3]
@@ -173,9 +188,9 @@ class I23FailOpen(unittest.TestCase):
                 with mock.patch.object(plugin, "_relay", return_value=("https://relay.test", "k")), \
                         mock.patch.object(plugin.urllib.request, "urlopen", urlopen):
                     started = time.monotonic()
-                    result = plugin._relay_interaction({"kind": "clarify", "question": "Q?"}, timeout=1.0)
+                    result = plugin._relay_interaction({"kind": "clarify", "question": "Q?"}, timeout=0.3)
                     self.assertEqual(result, {})
-                    self.assertLess(time.monotonic() - started, 1.0 + 2.0)
+                    self.assertLess(time.monotonic() - started, 0.3 + 2.0)
 
     def test_clarify_falls_back_to_hermes_on_every_failure(self):
         def native(args):
@@ -208,7 +223,7 @@ class I23FailOpen(unittest.TestCase):
         for urlopen in [raising(f) for f in FAILURES] + [replying(r) for r in BAD_REPLIES]:
             with self.subTest(urlopen=urlopen):
                 plugin = load_plugin()
-                request = FakeApproval(["once", "deny"], timeout_seconds=3)
+                request = FakeApproval(["once", "deny"], timeout_seconds=1)
                 with mock.patch.object(plugin, "_token", return_value="relay"), \
                         mock.patch.object(plugin, "_relay", return_value=("https://relay.test", "k")), \
                         mock.patch.object(plugin.urllib.request, "urlopen", urlopen):
@@ -261,17 +276,23 @@ class I24ApprovalChoices(unittest.TestCase):
     def test_the_answer_comes_before_hermes_deadline_even_with_a_backed_up_queue(self):
         server = SilentServer()
         try:
-            for timeout_seconds in (3, 6):
+            for timeout_seconds in APPROVAL_TIMEOUTS:
                 with self.subTest(timeout_seconds=timeout_seconds), \
                         LocalEnv(url=f"http://127.0.0.1:{server.port}"):
                     plugin = load_plugin()
-                    with mock.patch.object(plugin, "_post", side_effect=lambda *_: time.sleep(1)):
+                    released = threading.Event()
+                    # Each queued event takes 1 s to send until the check ends.
+                    with mock.patch.object(plugin, "_post", side_effect=lambda *_: released.wait(1)):
                         for _ in range(8):
                             plugin._emit("pre_tool_call", {"session_id": "s"})
                         request = FakeApproval(["once", "deny"], timeout_seconds=timeout_seconds)
                         started = time.monotonic()
                         plugin._approval_transport(request)
                         elapsed = time.monotonic() - started
+                        # Drain the queue while _post and the environment are
+                        # still replaced: no leftover event is really sent.
+                        released.set()
+                        plugin._PENDING.join()
                     self.assertEqual(request.responses, ["deny"])
                     self.assertLess(elapsed, timeout_seconds)
         finally:
@@ -280,7 +301,7 @@ class I24ApprovalChoices(unittest.TestCase):
 
 class I25RelaySize(unittest.TestCase):
     """I25: a relay message is at most RELAY_MAX_BYTES and keeps its ids.
-    HELD on 600 random field-size combinations (sizes 0, 100, 20000, ASCII
+    HELD on 600 random (150 by default, 600 with SLOW_PROPERTIES) field-size combinations (sizes 0, 100, 20000, ASCII
     and non-ASCII text, both message shapes), plus every single-big-field case."""
 
     FIELDS = ["payload", "tool_response", "tool_input", "message", "task_subject",
@@ -313,7 +334,7 @@ class I25RelaySize(unittest.TestCase):
     def test_random_bodies_fit(self):
         plugin = load_plugin()
         rng = random.Random(0x5EED)
-        for _ in range(600):
+        for _ in range(600 if os.environ.get("SLOW_PROPERTIES") else 150):
             sizes = [rng.choice([0, 100, 20000]) for _ in self.FIELDS]
             self.check(plugin, self.body(rng, sizes), rng.random() < 0.5)
 

@@ -215,36 +215,62 @@ final class DiagnosticsPropertyTests: XCTestCase {
     }
 
     // DIAG-08 (masko-desktop health probe history): a hung probe left its app on checking forever, or an old result replaced a new one.
+    // The probe timeout is fired on cue by the test, not by the clock: a
+    // probe that answers (0 or 20 ms) always beats it, and a hung probe
+    // (`hang`) always loses, whatever the machine's load.
     func testRefreshAnswersAtOnceAndEveryProbeEndsWithinTheTimeoutWithTheNewestResult() async {
+        let hang = Double.infinity
         await forAllAsync(runs: 16, generate: { g in
-            g.array(1...3) { g in (first: g.pick([0.0, 0.03, 0.15, 5]), second: g.pick([0.0, 0.03, 5]), refreshes: g.int(1...2)) }
+            g.array(1...3) { g in (first: g.pick([0.0, 0.02, hang]), second: g.pick([0.0, 0.02, hang]), refreshes: g.int(1...2)) }
         }) { apps in
             let probes = apps.enumerated().map { index, app in
                 SequencedProbe(appId: "app-\(index)", delays: [app.first, app.second])
             }
-            let store = AppHealthSnapshotStore(probes: probes, probeTimeout: 0.2)
-            let ids = probes.map(\.appId) + ["no-probe"]
+            let timeouts = TimeoutGate()
+            let store = AppHealthSnapshotStore(probes: probes, probeTimeout: 0.2, waitForTimeout: { _ in
+                await timeouts.waitUntilFired()
+            })
             for round in 0..<2 {
-                // Lets the first round's probes start, so calls keep refresh order.
-                if round > 0 { try? await Task.sleep(nanoseconds: 30_000_000) }
+                let refreshed = apps.indices.filter { round < apps[$0].refreshes }
                 let started = Date()
-                store.refresh(appIds: apps.enumerated().filter { round < $0.element.refreshes }.map { "app-\($0.offset)" } + ["no-probe"], reason: .installActionCompleted)
-                try expect(Date().timeIntervalSince(started) < 0.1, "refresh waited for a probe")
-                for (index, app) in apps.enumerated() where round < app.refreshes {
+                store.refresh(appIds: refreshed.map { "app-\($0)" } + ["no-probe"], reason: .installActionCompleted)
+                try expect(Date().timeIntervalSince(started) < 0.5, "refresh waited for a probe")
+                for index in refreshed {
                     try expectEqual(store.snapshotsById["app-\(index)"]?.phase, .checking, "app-\(index) is not checking at once")
                 }
+                // Each refreshed probe has started, so calls keep refresh order.
+                try await Self.waitUntil("probes of round \(round) started") {
+                    refreshed.allSatisfy { probes[$0].callCount == round + 1 }
+                }
             }
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            for (index, app) in apps.enumerated() {
+            func lastDelay(_ index: Int) -> Double { apps[index].refreshes == 2 ? apps[index].second : apps[index].first }
+            // Answering probes end before any timeout fires.
+            try await Self.waitUntil("answering probes ended") {
+                apps.indices.allSatisfy { lastDelay($0) == hang || store.snapshotsById["app-\($0)"]?.phase != .checking }
+            }
+            timeouts.fire()
+            try await Self.waitUntil("every probe ended") {
+                apps.indices.allSatisfy { store.snapshotsById["app-\($0)"]?.phase != .checking }
+            }
+            for index in apps.indices {
                 let snapshot = try XCTUnwrap(store.snapshotsById["app-\(index)"])
-                let last = app.refreshes == 2 ? app.second : app.first
-                try expectEqual(snapshot.phase, last > 0.2 ? .timedOut : .succeeded, "app-\(index) final phase")
-                if last <= 0.2 {
-                    try expectEqual(snapshot.diagnostics["call"], "\(app.refreshes)", "app-\(index) shows an older probe's result")
+                let last = lastDelay(index)
+                try expectEqual(snapshot.phase, last == hang ? .timedOut : .succeeded, "app-\(index) final phase")
+                if last != hang {
+                    try expectEqual(snapshot.diagnostics["call"], "\(apps[index].refreshes)", "app-\(index) shows an older probe's result")
                 }
             }
             try expectEqual(store.snapshotsById["no-probe"]?.status, .connected, "an app without a probe")
-            _ = ids
+        }
+    }
+
+    /// Polls `condition` every 2 ms for up to 10 s (a bound for a loaded Mac,
+    /// not a timing the rule depends on).
+    private static func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while !condition() {
+            guard Date() < deadline else { throw PropertyFailure(message: "timed out waiting: \(what)") }
+            try? await Task.sleep(nanoseconds: 2_000_000)
         }
     }
 
@@ -332,6 +358,8 @@ private final class SequencedProbe: AppHealthProbe, @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
 
+    var callCount: Int { lock.withLock { calls } }
+
     init(appId: String, delays: [Double]) {
         self.appId = appId
         self.delays = delays
@@ -343,8 +371,28 @@ private final class SequencedProbe: AppHealthProbe, @unchecked Sendable {
             return calls
         }
         let startedAt = Date()
-        try? await Task.sleep(nanoseconds: UInt64(delays[min(call - 1, delays.count - 1)] * 1_000_000_000))
+        let delay = delays[min(call - 1, delays.count - 1)]
+        if delay.isInfinite {
+            // Hangs until the store gives up on it.
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
+        } else {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        }
         return AppHealthProbeResult.make(appId: appId, reason: reason, startedAt: startedAt, status: .connected, diagnostics: ["call": "\(call)"])
+    }
+}
+
+/// Fires every waiting probe timeout at once, when the test says so.
+private final class TimeoutGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+
+    func fire() { lock.withLock { fired = true } }
+
+    func waitUntilFired() async {
+        while !lock.withLock({ fired }), !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000)
+        }
     }
 }
 
