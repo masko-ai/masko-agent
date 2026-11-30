@@ -115,13 +115,13 @@ final class NotificationStoreSQLiteTests: XCTestCase {
         let baseline = store.pending.count
 
         XCTAssertNotNil(store.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolName: "Bash", command: cmd, toolUseId: nil, sessionId: session),
+            event: EventFactory.makePermission(toolName: "Bash", command: cmd, sessionId: session, withoutToolUseId: true),
             transport: MockResponseTransport()
         ))
         XCTAssertEqual(store.pending.count, baseline + 1)
 
         XCTAssertNil(store.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolName: "Bash", command: cmd, toolUseId: nil, sessionId: session),
+            event: EventFactory.makePermission(toolName: "Bash", command: cmd, sessionId: session, withoutToolUseId: true),
             transport: MockResponseTransport()
         ))
         XCTAssertEqual(store.pending.count, baseline + 1, "Dedup should drop the second identical event")

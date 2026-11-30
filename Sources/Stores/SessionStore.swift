@@ -135,8 +135,16 @@ final class SessionStore {
     /// start time, so a reused pid is asked again.
     @ObservationIgnored private var terminalBundleIds: [Int: (startTime: timeval, bundleId: String)] = [:]
     private static let filename = "sessions.json"
-    /// Track active subagent IDs per session to prevent double-counting
-    private var activeSubagentIds: [String: Set<String>] = [:]
+    /// Per session: whether a turn is open (a prompt or tool ran and no
+    /// Stop came yet) and its live subagents, named ones by id so a repeated
+    /// start is not counted twice, anonymous ones by count (invariant I06).
+    private struct TurnState {
+        var isOpen = false
+        var named: Set<String> = []
+        var anonymous = 0
+        var subagentCount: Int { named.count + anonymous }
+    }
+    private var turnStates: [String: TurnState] = [:]
 
     /// Called when session phase changes and overlay inputs should refresh.
     var onPhasesChanged: (() -> Void)?
@@ -192,7 +200,7 @@ final class SessionStore {
             sessions[i].activeSubagentCount = 0
             needsPersist = true
         }
-        activeSubagentIds.removeAll()
+        turnStates.removeAll()
         // Name the Claude app conversations restored without a title.
         for i in sessions.indices
         where sessions[i].status == .active && sessions[i].agentSource == .claudeCode && sessions[i].title == nil {
@@ -212,7 +220,7 @@ final class SessionStore {
         pendingCounterSave?.cancel()
         pendingCounterSave = nil
         sessions = []
-        activeSubagentIds.removeAll()
+        turnStates.removeAll()
         notifyPhasesChanged()
     }
 
@@ -333,6 +341,7 @@ final class SessionStore {
         for i in sessions.indices where ids.contains(sessions[i].id) && sessions[i].phase == .running {
             sessions[i].phase = .idle
             sessions[i].activityDetail = .other
+            turnStates[sessions[i].id]?.isOpen = false
             changed = true
         }
         if changed {
@@ -350,7 +359,7 @@ final class SessionStore {
             sessions[i].status = .ended
             sessions[i].phase = .idle
             sessions[i].activeSubagentCount = 0
-            activeSubagentIds.removeValue(forKey: sessions[i].id)
+            turnStates.removeValue(forKey: sessions[i].id)
             changed = true
         }
         if changed {
@@ -448,6 +457,7 @@ final class SessionStore {
                     sessions[index].status = .active
                     sessions[index].phase = Self.phase(forReactivated: event.kind)
                     sessions[index].activeSubagentCount = 0
+                    turnStates.removeValue(forKey: sessionId)
                 } else {
                     // Truly stale event (e.g. idle/end) - count it but skip transitions.
                     persistAfterEvent(before: before, after: sessions[index])
@@ -458,10 +468,8 @@ final class SessionStore {
             sessions[index].activityDetail = event.activityDetail
 
             // State machine transitions
-            switch event.kind {
-            case .started:
+            if case .started = event.kind {
                 sessions[index].status = .active
-                sessions[index].phase = .idle
                 if let pid = event.terminalPid {
                     sessions[index].terminalPid = pid
                     sessions[index].terminalBundleId = terminalBundleId(pid: pid)
@@ -469,42 +477,8 @@ final class SessionStore {
                 if let pid = event.shellPid {
                     sessions[index].shellPid = pid
                 }
-
-            case .running:
-                sessions[index].phase = .running
-
-            case .compacting:
-                sessions[index].phase = .compacting
-
-            case .idle:
-                sessions[index].phase = .idle
-
-            case .ended:
-                sessions[index].status = .ended
-                sessions[index].phase = .idle
-                sessions[index].activeSubagentCount = 0
-                activeSubagentIds.removeValue(forKey: sessionId)
-
-            case let .subagentStarted(agentId):
-                sessions[index].phase = .running
-                if let agentId {
-                    var ids = activeSubagentIds[sessionId] ?? []
-                    ids.insert(agentId)
-                    activeSubagentIds[sessionId] = ids
-                    sessions[index].activeSubagentCount = ids.count
-                } else {
-                    sessions[index].activeSubagentCount += 1
-                }
-
-            case let .subagentStopped(agentId):
-                if let agentId {
-                    activeSubagentIds[sessionId]?.remove(agentId)
-                    sessions[index].activeSubagentCount = activeSubagentIds[sessionId]?.count ?? 0
-                } else {
-                    sessions[index].activeSubagentCount = max(0, sessions[index].activeSubagentCount - 1)
-                }
-                sessions[index].phase = sessions[index].activeSubagentCount > 0 ? .running : .idle
             }
+            applyTurn(event.kind, to: &sessions[index])
             assert(
                 sessions[index].activeSubagentCount >= 0
                     && (sessions[index].status == .active
@@ -536,6 +510,7 @@ final class SessionStore {
             session.hostSessionId = event.hostSessionId
             refreshTitle(&session, event: event)
             session.activityDetail = event.activityDetail
+            applyTurn(event.kind, to: &session)
             sessions.insert(session, at: 0)
             persist()
         }
@@ -543,6 +518,49 @@ final class SessionStore {
         // ended/reactivation/new-session), not just .ended, so phase-derived
         // consumers (stats pill and Agent Apps) refresh on time.
         notifyPhasesChanged()
+    }
+
+    /// The phase and subagent count after `kind`. A turn stays running or
+    /// compacting until its Stop, whatever its subagents do. Subagents can
+    /// outlive the Stop (background agents) and only a session end clears
+    /// them; a subagent's stop never wakes an idle session (invariant I06).
+    private func applyTurn(_ kind: AgentSessionEvent.Kind, to session: inout AgentSession) {
+        var turn = turnStates[session.id] ?? TurnState()
+        switch kind {
+        case .started:
+            turn.isOpen = false
+            session.phase = .idle
+        case .running:
+            turn.isOpen = true
+            session.phase = .running
+        case .compacting:
+            turn.isOpen = true
+            session.phase = .compacting
+        case .idle:
+            turn.isOpen = false
+            session.phase = .idle
+        case .ended:
+            turn = TurnState()
+            session.status = .ended
+            session.phase = .idle
+        case let .subagentStarted(agentId):
+            if let agentId { turn.named.insert(agentId) } else { turn.anonymous += 1 }
+            session.phase = .running
+        case let .subagentStopped(agentId):
+            if let agentId { turn.named.remove(agentId) } else { turn.anonymous = max(0, turn.anonymous - 1) }
+            if !turn.isOpen, turn.subagentCount == 0 {
+                session.phase = .idle
+            } else if session.phase == .compacting {
+                // A subagent event means compaction is over (CLAUDE-08).
+                session.phase = .running
+            }
+        }
+        session.activeSubagentCount = turn.subagentCount
+        if turn.isOpen || turn.subagentCount > 0 {
+            turnStates[session.id] = turn
+        } else {
+            turnStates.removeValue(forKey: session.id)
+        }
     }
 
     private func persistAfterEvent(before: AgentSession, after: AgentSession) {

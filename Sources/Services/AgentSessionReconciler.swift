@@ -267,8 +267,9 @@ final class AgentSessionReconciler {
             // has no process to look for, so only staleness ends it
             // (invariant I07).
             if checkedSources.contains(session.agentSource),
-               policiesBySource[session.agentSource] != nil,
-               !runningSources.contains(session.agentSource) {
+               let policy = policiesBySource[session.agentSource],
+               !runningSources.contains(session.agentSource),
+               Self.endsWithoutLocalProcess(session, policy: policy, now: now) {
                 return session.id
             }
             return shouldEnd(session, now: now) ? session.id : nil
@@ -283,6 +284,14 @@ final class AgentSessionReconciler {
         if ended || idled {
             onChanged()
         }
+    }
+
+    /// A missing local process ends a session at once, except for an agent
+    /// that may run elsewhere and spoke within its grace (invariant I07).
+    static func endsWithoutLocalProcess(_ session: AgentSession, policy: AgentSessionReconciliationPolicy, now: Date) -> Bool {
+        guard let grace = policy.noLocalProcessGrace else { return true }
+        guard let lastEventAt = session.lastEventAt else { return true }
+        return now.timeIntervalSince(lastEventAt) > grace
     }
 
     private func missedItsStop(_ session: AgentSession, now: Date) -> Bool {

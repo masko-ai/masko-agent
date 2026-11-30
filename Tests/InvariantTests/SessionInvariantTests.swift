@@ -108,8 +108,9 @@ final class SessionInvariantTests: XCTestCase {
     }
 
     /// The reference model the store should agree with: the count is every
-    /// named subagent plus every anonymous one, and a turn opened by a prompt
-    /// stays running or compacting until its Stop.
+    /// named subagent plus every anonymous one, subagents outlive the Stop
+    /// (background agents) until the session ends, and a turn opened by a
+    /// prompt stays running or compacting until its Stop.
     private func modelViolations(_ steps: [Step]) -> [String] {
         store.clearInMemorySessions()
         let id = "i06m-\(UUID().uuidString.prefix(6))"
@@ -120,15 +121,18 @@ final class SessionInvariantTests: XCTestCase {
         var ended = false
         var violations: [String] = []
         for step in steps {
+            let previousPhase = store.sessions.first(where: { $0.id == id })?.phase
             apply(step, to: id)
             switch step {
             // SessionStart opens a fresh session at idle, with no turn.
-            case .kind(.started): exists = true; ended = false; turnOpen = false; named = []; anonymous = 0
+            case .kind(.started):
+                if ended { named = []; anonymous = 0 }
+                exists = true; ended = false; turnOpen = false
             case .kind(.running), .kind(.compacting):
                 if ended { named = []; anonymous = 0 }
                 exists = true; ended = false; turnOpen = true
-            // A turn's end ends its subagents too: none outlives the Stop.
-            case .kind(.idle), .idleSessions: if exists, !ended { turnOpen = false; named = []; anonymous = 0 }
+            // A Stop closes the turn; background subagents keep running.
+            case .kind(.idle), .idleSessions: if exists, !ended { turnOpen = false }
             case .kind(.ended), .endSessions: if exists { ended = true; turnOpen = false; named = []; anonymous = 0 }
             case let .kind(.subagentStarted(agent)):
                 if ended { named = []; anonymous = 0 }
@@ -147,17 +151,20 @@ final class SessionInvariantTests: XCTestCase {
             if !turnOpen, named.isEmpty, anonymous == 0, session.phase == .running {
                 violations.append("running with no turn and no subagent after \(steps)")
             }
+            if case .kind(.subagentStopped) = step, previousPhase == .idle, session.phase != .idle {
+                violations.append("a subagent's stop woke an idle session after \(steps)")
+            }
         }
         return violations
     }
 
-    /// COUNTEREXAMPLES (open), minimal:
+    /// COUNTEREXAMPLES (fixed), minimal:
     /// - [running, subagentStarted(a), subagentStopped(a)]: idle while the
     ///   main turn still runs (the mascot drops "working" until the next tool).
     /// - [subagentStarted(nil), subagentStarted(a)]: count 1, the anonymous
     ///   subagent is lost (the count is overwritten by the named set).
     /// - [running, subagentStarted(a), idle, subagentStopped(b)]: an idle
-    ///   session left with a count goes running again with no turn open.
+    ///   session went running again on another subagent's stop.
     func testI06_TheStoreFollowsTheReferenceModel() {
         let cases: [[Step]] = [
             [.kind(.running), .kind(.subagentStarted(id: "a")), .kind(.subagentStopped(id: "a"))],
@@ -166,9 +173,7 @@ final class SessionInvariantTests: XCTestCase {
         ]
         for steps in cases {
             let violations = modelViolations(steps)
-            XCTExpectFailure("OPEN I06: \(steps)") {
-                XCTAssertTrue(violations.isEmpty, "\(violations)")
-            }
+            XCTAssertTrue(violations.isEmpty, "\(violations)")
         }
         // A run without subagents agrees with the model on every sequence.
         let plain = Self.sequences(upTo: 4).filter { steps in
@@ -284,16 +289,16 @@ final class SessionInvariantTests: XCTestCase {
         XCTAssertEqual(store.sessions.first { $0.id == "i07-codex" }?.status, .ended, "a local agent whose process is gone still ends")
     }
 
-    /// COUNTEREXAMPLE (open): Hermes on another computer through the relay.
-    /// No local hermes process matches, so every Hermes session is ended at
-    /// each 10 s tick, 5 s after its last event.
+    /// COUNTEREXAMPLE (fixed): Hermes on another computer through the
+    /// relay. No local hermes process matches, so every Hermes session was
+    /// ended at each 10 s tick, 5 s after its last event. It now ends only
+    /// after 10 minutes of silence.
     func testI07_ARemoteHermesSessionStillSendingEventsIsNotEnded() async {
         let now = Date(timeIntervalSince1970: 2_000_000)
         store.recordSessionEvent(AgentSessionEvent(sessionId: "i07-remote", kind: .running, source: .hermes, occurredAt: now.addingTimeInterval(-5)))
+        store.recordSessionEvent(AgentSessionEvent(sessionId: "i07-remote-gone", kind: .running, source: .hermes, occurredAt: now.addingTimeInterval(-601)))
         await reconcile(now: now, running: { $0 != .hermes })
-        let status = store.sessions.first { $0.id == "i07-remote" }?.status
-        XCTExpectFailure("OPEN I07: a remote Hermes session is ended for a missing local process") {
-            XCTAssertEqual(status, .active)
-        }
+        XCTAssertEqual(store.sessions.first { $0.id == "i07-remote" }?.status, .active)
+        XCTAssertEqual(store.sessions.first { $0.id == "i07-remote-gone" }?.status, .ended)
     }
 }

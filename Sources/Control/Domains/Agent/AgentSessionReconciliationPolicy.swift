@@ -9,6 +9,10 @@ struct AgentSessionReconciliationPolicy {
     /// that sent nothing meanwhile, missed its Stop (Masko was closed when the
     /// turn ended): it is idle. Nil for agents without a transcript.
     var runningTranscriptQuietAfter: TimeInterval? = nil
+    /// For an agent that can run on another computer (Hermes through the
+    /// relay): no local process ends a session only after this much silence.
+    /// Nil: a missing local process ends the session at once.
+    var noLocalProcessGrace: TimeInterval? = nil
     let processMatchers: [[String]]
 
     static let defaults: [AgentSessionReconciliationPolicy] = [
@@ -96,6 +100,9 @@ struct AgentSessionReconciliationPolicy {
     static let hermes = AgentSessionReconciliationPolicy(
         source: .hermes,
         staleAfter: 3600,
+        // Paired Hermes on a server sends its events through the relay, with
+        // no hermes process on this Mac.
+        noLocalProcessGrace: 600,
         processMatchers: [
             ["-x", "hermes"],
             ["-f", "hermes-agent"],

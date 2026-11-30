@@ -16,7 +16,8 @@ enum EventFactory {
         toolName: String = "Bash",
         command: String? = nil,
         toolUseId: String? = nil,
-        sessionId: String? = nil
+        sessionId: String? = nil,
+        withoutToolUseId: Bool = false
     ) -> AgentEvent {
         let token = UUID().uuidString.prefix(8)
         return AgentEvent(
@@ -25,7 +26,7 @@ enum EventFactory {
             cwd: "/tmp/test",
             toolName: toolName,
             toolInput: ["command": AnyCodable(command ?? "cmd-\(token)")],
-            toolUseId: toolUseId ?? "tu-\(token)",
+            toolUseId: withoutToolUseId ? nil : toolUseId ?? "tu-\(token)",
             source: sourceId
         )
     }

@@ -95,13 +95,13 @@ final class NotificationsTests: XCTestCase {
         let baselinePending = notifications.pending.count
 
         notifications.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolName: "Bash", command: cmd, toolUseId: nil, sessionId: sharedSession),
+            event: EventFactory.makePermission(toolName: "Bash", command: cmd, sessionId: sharedSession, withoutToolUseId: true),
             transport: t1
         )
         XCTAssertEqual(notifications.pending.count, baselinePending + 1)
 
         notifications.controlInteractionChannel.add(
-            event: EventFactory.makePermission(toolName: "Bash", command: cmd, toolUseId: nil, sessionId: sharedSession),
+            event: EventFactory.makePermission(toolName: "Bash", command: cmd, sessionId: sharedSession, withoutToolUseId: true),
             transport: t2
         )
         XCTAssertEqual(notifications.pending.count, baselinePending + 1)

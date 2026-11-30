@@ -29,7 +29,10 @@ final class ActiveInteractionRegistry {
     private var entries: [UUID: ActiveInteraction] = [:]
     private var interactionStates: [UUID: RequestInteractionState] = [:]
     private var releasedNativePromptPreviews: Set<UUID> = []
-    private var preToolUseCache: [String: String] = [:]
+    /// PreToolUse ids not yet taken by a card, oldest first, per session,
+    /// agent and tool, each with the command it ran (empty when it sent none).
+    private var preToolUseCache: [String: [(toolUseId: String, command: String)]] = [:]
+    private var preToolUseCacheCount = 0
 
     /// Short-lived markers for `(sessionId, toolUseId)` pairs whose dismiss
     /// arrived BEFORE the card was inserted (the async-insert race). When a
@@ -53,14 +56,15 @@ final class ActiveInteractionRegistry {
     }
 
     func cachePreToolUse(sessionId: String, agentId: String?, toolName: String, toolUseId: String, command: String? = nil) {
-        if preToolUseCache.count >= 256 { preToolUseCache.removeAll() }
-        // Primary: a command-specific key so concurrent same-tool calls do not
-        // collide. Fallback: the tool-only key (original behaviour) so recovery
-        // still works if the PermissionRequest cannot supply a matching command.
-        preToolUseCache[preToolUseKey(sessionId: sessionId, agentId: agentId, toolName: toolName, command: command)] = toolUseId
-        if command?.isEmpty == false {
-            preToolUseCache[preToolUseKey(sessionId: sessionId, agentId: agentId, toolName: toolName, command: nil)] = toolUseId
+        if preToolUseCacheCount >= 256 {
+            preToolUseCache.removeAll()
+            preToolUseCacheCount = 0
         }
+        // A queue, not one slot: concurrent same-tool calls (Codex shell
+        // bursts, two identical commands) each keep their own id.
+        preToolUseCache[preToolUseKey(sessionId: sessionId, agentId: agentId, toolName: toolName), default: []]
+            .append((toolUseId, command ?? ""))
+        preToolUseCacheCount += 1
     }
 
     /// Record that a dismiss for `(sessionId, toolUseId)` matched no active
@@ -90,31 +94,28 @@ final class ActiveInteractionRegistry {
         }
     }
 
+    /// The id of this request's own PreToolUse: the oldest cached call with
+    /// the same command. A request with a command never takes the id of a
+    /// call that ran another command; its own PreToolUse may simply not have
+    /// arrived yet (PreToolUse hooks are async), and a card without an id is
+    /// better than one dismissed by another call's result (invariant I04).
     func takeCachedToolUseId(for request: InteractionRequest) -> String? {
         guard request.toolUseId == nil,
               let sessionId = request.sessionId,
               let toolName = request.toolName else {
             return nil
         }
-        let command = request.toolInput?["command"]?.value as? String
-        // Prefer the command-specific entry; fall back to the tool-only key so a
-        // request whose command does not line up still recovers an id (matching
-        // the original, pre-command-key behaviour).
-        if let id = preToolUseCache.removeValue(
-            forKey: preToolUseKey(sessionId: sessionId, agentId: request.agentId, toolName: toolName, command: command)
-        ) {
-            // The same pre wrote the tool-only key: it is spent too, or a
-            // later request of another command would take this call's id
-            // (invariant I04).
-            let fallbackKey = preToolUseKey(sessionId: sessionId, agentId: request.agentId, toolName: toolName, command: nil)
-            if preToolUseCache[fallbackKey] == id {
-                preToolUseCache.removeValue(forKey: fallbackKey)
-            }
-            return id
-        }
-        return preToolUseCache.removeValue(
-            forKey: preToolUseKey(sessionId: sessionId, agentId: request.agentId, toolName: toolName, command: nil)
-        )
+        let key = preToolUseKey(sessionId: sessionId, agentId: request.agentId, toolName: toolName)
+        guard var queue = preToolUseCache[key], !queue.isEmpty else { return nil }
+        let command = request.toolInput?["command"]?.value as? String ?? ""
+        let index = command.isEmpty
+            ? queue.indices.first
+            : queue.firstIndex { $0.command == command } ?? queue.firstIndex { $0.command.isEmpty }
+        guard let index else { return nil }
+        let taken = queue.remove(at: index)
+        preToolUseCache[key] = queue.isEmpty ? nil : queue
+        preToolUseCacheCount -= 1
+        return taken.toolUseId
     }
 
     func snapshots() -> [ActiveInteractionSnapshot] {
@@ -231,19 +232,14 @@ final class ActiveInteractionRegistry {
         interactionStates.removeAll()
         releasedNativePromptPreviews.removeAll()
         preToolUseCache.removeAll()
+        preToolUseCacheCount = 0
         resolvedToolUseTombstones.removeAll()
 
         return drained
     }
 
-    private func preToolUseKey(sessionId: String, agentId: String?, toolName: String, command: String?) -> String {
-        // Include the command so concurrent same-tool calls (Codex shell bursts
-        // are all agent=nil, toolName="Bash") do not collide on one key and
-        // overwrite each other's cached tool-use id. The command is hashed to a
-        // fixed-length token - matching is in-process so the hash is stable, and
-        // an empty command falls back to the tool-only key (unchanged behaviour).
-        let commandToken = (command?.isEmpty == false) ? String(command!.hashValue) : ""
-        return "\(sessionId)|\(agentId ?? "")|\(toolName)|\(commandToken)"
+    private func preToolUseKey(sessionId: String, agentId: String?, toolName: String) -> String {
+        "\(sessionId)|\(agentId ?? "")|\(toolName)"
     }
 
     private func tombstoneKey(sessionId: String, toolUseId: String) -> String {

@@ -412,7 +412,7 @@ final class InteractionInvariantTests: XCTestCase {
         }
     }
 
-    /// COUNTEREXAMPLE (open), minimal: [pre(T0 "ls"), request(T1 "rm x")].
+    /// COUNTEREXAMPLE (fixed), minimal: [pre(T0 "ls"), request(T1 "rm x")].
     /// The request's own PreToolUse has not arrived (PreToolUse hooks are
     /// async, PermissionRequest is sync), so the tool-only fallback key hands
     /// it T0. The case where T0's own request had already spent it is fixed.
@@ -420,19 +420,15 @@ final class InteractionInvariantTests: XCTestCase {
         XCTAssertTrue(runCache([.pre(0), .request(0), .request(1)], commands: ["ls", "rm x"]).wrong.isEmpty,
                       "a spent fallback key was handed to another command (fixed)")
         let outcome = runCache([.pre(0), .request(1)], commands: ["ls", "rm x"])
-        XCTExpectFailure("OPEN I04: the tool-only fallback key hands another call's id") {
-            XCTAssertTrue(outcome.wrong.isEmpty, "\(outcome.wrong)")
-        }
+        XCTAssertTrue(outcome.wrong.isEmpty, "\(outcome.wrong)")
     }
 
-    /// COUNTEREXAMPLE (open), minimal: two parallel calls with the same
+    /// COUNTEREXAMPLE (fixed), minimal: two parallel calls with the same
     /// input and distinct ids: [pre(T0), pre(T1), request(T0), request(T1)]
     /// refuses the second as a duplicate by input signature (a silent deny).
     func testI04_TwoParallelCallsWithTheSameInputBothGetACard() {
         let outcome = runCache([.pre(0), .pre(1), .request(0), .request(1)], commands: ["ls", "ls"])
-        XCTExpectFailure("OPEN I04: identical input is refused as a duplicate") {
-            XCTAssertTrue(outcome.wrong.isEmpty, "\(outcome.wrong)")
-        }
+        XCTAssertTrue(outcome.wrong.isEmpty, "\(outcome.wrong)")
     }
 
     // MARK: - I05: tombstones
