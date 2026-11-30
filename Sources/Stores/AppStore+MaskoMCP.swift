@@ -174,7 +174,17 @@ final class MaskoMCPAppHost: MaskoMCPHost {
 
     func visit(_ visit: MascotVisit) async -> MascotVisitorPresenter.Answer {
         guard let overlay = store?.overlayManager else { return .timedOut }
-        return await overlay.visitor.present(visit)
+        return await overlay.visitor.present(visit) { visit, timeout in
+            let message = visit.message?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue
+                ?? "Came to say hi."
+            let result = await self.ask(
+                question: message,
+                options: MascotVisitorPresenter.cardOptions(for: visit),
+                timeout: timeout,
+                askedBy: MascotVisitorPresenter.cardHeader(for: visit)
+            )
+            return MascotVisitorPresenter.answer(from: result, for: visit)
+        }
     }
 
     // MARK: - Visits through masko.ai

@@ -2,7 +2,6 @@ import AppKit
 import AVFoundation
 import MaskoOverlay
 import MaskoPlayer
-import SwiftUI
 
 /// Someone else's mascot coming onto this screen with a message: a friend,
 /// a colleague or an agent. It appears at the screen edge, walks in beside
@@ -10,7 +9,7 @@ import SwiftUI
 /// shows the message, plays a voice clip when there is one, and walks out.
 struct MascotVisit: Codable, Equatable, Identifiable, Sendable {
     let id: String
-    /// Who sends it, as shown on the bubble.
+    /// Who sends it, as shown on the card.
     let fromName: String
     let fromAddress: String?
     /// The visiting mascot's release link (public or app link).
@@ -39,7 +38,6 @@ final class MascotVisitorPresenter {
 
     private let resident: () -> NSRect?
     private var overlay: MaskoOverlay?
-    private var bubble: NSPanel?
     private var player: MaskoPlayer?
     private(set) var isVisiting = false
 
@@ -56,7 +54,12 @@ final class MascotVisitorPresenter {
     }
 
     /// Plays a visit and returns how the person answered. One at a time.
-    func present(_ visit: MascotVisit, timeout: TimeInterval = 45) async -> Answer {
+    /// `ask` shows the message on the mascot's own question card.
+    func present(
+        _ visit: MascotVisit,
+        timeout: TimeInterval = 45,
+        ask: (MascotVisit, TimeInterval) async -> Answer
+    ) async -> Answer {
         // One visitor at a time: a second waits for the first to leave.
         while isVisiting {
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -96,14 +99,13 @@ final class MascotVisitorPresenter {
         let inWalk = fromRight ? walks.left : walks.right
         await walk(overlay, player: player, walk: inWalk, toX: stand.x, side: side)
 
-        // The voice message, then the bubble.
+        // The voice message, then the message card.
         if let clip = visit.voiceClipUrl.flatMap(URL.init(string:)), visit.mascotLink != nil {
             await playVoice(clip, in: overlay, side: side, then: player)
         }
-        let answer = await ask(visit, beside: overlay.frame, timeout: timeout)
+        let answer = await ask(visit, timeout)
 
         // Walk out the way it came.
-        bubble?.orderOut(nil)
         let outWalk = fromRight ? walks.right : walks.left
         await walk(overlay, player: player, walk: outWalk, toX: edgeX, side: side)
         return answer
@@ -147,93 +149,29 @@ final class MascotVisitorPresenter {
 
     // MARK: - The message
 
-    private func ask(_ visit: MascotVisit, beside frame: NSRect, timeout: TimeInterval) async -> Answer {
-        await withCheckedContinuation { continuation in
-            var finished = false
-            let finish: (Answer) -> Void = { answer in
-                guard !finished else { return }
-                finished = true
-                continuation.resume(returning: answer)
-            }
-            let view = VisitBubbleView(visit: visit, onAnswer: finish)
-            let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 280, height: 150),
-                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-            )
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.level = .screenSaver
-            panel.hasShadow = true
-            panel.becomesKeyOnlyIfNeeded = true
-            panel.contentView = NSHostingView(rootView: view)
-            let size = panel.contentView?.fittingSize ?? CGSize(width: 280, height: 150)
-            panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.maxY + 6, width: size.width, height: size.height), display: true)
-            panel.orderFrontRegardless()
-            MaskoOverlay.keepStill(panel)
-            self.bubble = panel
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                finish(.timedOut)
-            }
-        }
+    /// The card's buttons: OK, and Report when the sender has an address.
+    /// "Other" on the card is the typed reply.
+    static func cardOptions(for visit: MascotVisit) -> [String] {
+        visit.fromAddress == nil ? ["OK"] : ["OK", "Report"]
+    }
+
+    /// Who the card says the visit is from.
+    static func cardHeader(for visit: MascotVisit) -> String {
+        visit.fromAddress.map { "\(visit.fromName) @\($0)" } ?? visit.fromName
+    }
+
+    /// The card's answer as a visit answer. Pure.
+    static func answer(from result: MaskoMCPAskResult, for visit: MascotVisit) -> Answer {
+        guard case let .answered(raw) = result else { return .timedOut }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == "OK" || text.isEmpty { return .ok }
+        if text == "Report", visit.fromAddress != nil { return .report }
+        return .reply(text)
     }
 
     private func tearDown() {
-        bubble?.orderOut(nil)
-        bubble = nil
         overlay?.orderOut(nil)
         overlay = nil
         player = nil
-    }
-}
-
-/// The visitor's bubble: who it is from, the message, and Reply or OK.
-private struct VisitBubbleView: View {
-    let visit: MascotVisit
-    let onAnswer: (MascotVisitorPresenter.Answer) -> Void
-    @State private var replying = false
-    @State private var reply = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(visit.fromAddress.map { "\(visit.fromName) @\($0)" } ?? visit.fromName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            if let message = visit.message, !message.isEmpty {
-                Text(message)
-                    .font(.system(size: 13))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if replying {
-                TextField("Your answer", text: $reply)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { send() }
-                HStack {
-                    Spacer()
-                    Button("Send") { send() }.keyboardShortcut(.defaultAction)
-                }
-            } else {
-                HStack {
-                    if visit.fromAddress != nil {
-                        Button("Report") { onAnswer(.report) }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Reply") { replying = true }
-                    Button("OK") { onAnswer(.ok) }.keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .padding(12)
-        .frame(width: 280, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor)))
-    }
-
-    private func send() {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        onAnswer(.reply(text))
     }
 }
