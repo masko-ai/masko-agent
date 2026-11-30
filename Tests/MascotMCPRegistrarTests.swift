@@ -238,6 +238,7 @@ struct MascotMCPRegistrarTests {
         #expect(read(".codex/config.toml") == r.managedBlockText(for: .mcpServersTOML(path: "")) + "\n")
         #expect(read(".codex/config.toml.masko-agent-bak") == nil)
         #expect(try r.unregisterMascotMCP(for: .codex) == .removed)
-        #expect(read(".codex/config.toml") == "")
+        // A file register created is not left behind (invariant I19).
+        #expect(read(".codex/config.toml") == nil)
     }
 }

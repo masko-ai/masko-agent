@@ -59,7 +59,7 @@ struct KimiHookInstallerTests {
             managedCommand: command
         )
 
-        #expect(uninstalled == original + "\n")
+        #expect(uninstalled == original)
         #expect(uninstalled.contains("/tmp/user-hook"))
         #expect(!uninstalled.contains(KimiHookInstaller.managedComment))
     }

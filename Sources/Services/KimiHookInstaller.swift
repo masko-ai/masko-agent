@@ -108,12 +108,10 @@ enum KimiHookInstaller {
 
     static func installingManagedHooks(in text: String, managedCommand: String) throws -> String {
         var result = try removingManagedHooks(from: text, managedCommand: managedCommand)
-        // `last` and `suffix` compare Characters, so "\r\n" counts as one
-        // line end, as in a file saved with Windows line endings.
-        if !result.isEmpty && result.last?.isNewline != true {
-            result += "\n"
-        }
-        if !result.isEmpty && !(result.count >= 2 && result.suffix(2).allSatisfy(\.isNewline)) {
+        // Always exactly one line end before our tables, whatever the text
+        // ends with, so removal can take exactly that one back and every
+        // text comes back byte for byte (invariant I17).
+        if !result.isEmpty {
             result += "\n"
         }
         result += events.map { event in
@@ -137,7 +135,7 @@ enum KimiHookInstaller {
             let body = String(text[block.range])
             let command = value(named: "command", in: body)
             if let command, isOwned(command: command, managedCommand: managedCommand) {
-                ranges.append(block.range)
+                ranges.append(ownedRange(of: block.range, in: text))
                 continue
             }
             if command == nil && looksMaskoManaged(body) {
@@ -145,11 +143,48 @@ enum KimiHookInstaller {
             }
         }
 
+        // The line end install put before its tables goes with the last run
+        // of our tables, when that leaves no two lines glued together: the
+        // run reaches the end, or the line end made a blank line.
+        if var last = ranges.popLast() {
+            while let previous = ranges.last, previous.upperBound == last.lowerBound {
+                last = ranges.removeLast().lowerBound..<last.upperBound
+            }
+            let before = text[..<last.lowerBound]
+            if before.last?.isNewline == true,
+               last.upperBound == text.endIndex || before.dropLast().isEmpty || before.dropLast().last?.isNewline == true {
+                last = text.index(before: last.lowerBound)..<last.upperBound
+            }
+            ranges.append(last)
+        }
+
         var result = text
         for range in ranges.reversed() {
             result.removeSubrange(range)
         }
         return result
+    }
+
+    /// One of our tables runs from its header to the next header, except
+    /// for comment lines just before that header (and the blank lines
+    /// before those): they belong to what follows (invariant I17).
+    private static func ownedRange(of range: Range<String.Index>, in text: String) -> Range<String.Index> {
+        var contentEnd = range.lowerBound
+        var hasTrailingComment = false
+        var cursor = range.lowerBound
+        while cursor < range.upperBound {
+            let lineEnd = text[cursor..<range.upperBound].firstIndex(where: \.isNewline) ?? range.upperBound
+            let next = lineEnd < range.upperBound ? text.index(after: lineEnd) : range.upperBound
+            let code = text[cursor..<lineEnd].trimmingCharacters(in: .whitespaces)
+            if code.hasPrefix("#") && cursor != range.lowerBound {
+                hasTrailingComment = true
+            } else if !code.isEmpty {
+                contentEnd = next
+                hasTrailingComment = false
+            }
+            cursor = next
+        }
+        return range.lowerBound..<(hasTrailingComment ? contentEnd : range.upperBound)
     }
 
     static func managedEvents(in text: String, managedCommand: String) throws -> Set<String> {

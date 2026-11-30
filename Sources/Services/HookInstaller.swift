@@ -328,7 +328,9 @@ enum HookInstaller {
     static func registeredEvents(agent: AgentConfig) -> Set<String>? {
         guard let hooks = readHooksMap(settingsPath: agent.settingsPath) else { return nil }
         return Set(agent.events.filter { event in
-            guard let entries = hooks[event] as? [[String: Any]] else { return false }
+            // A non-object element (agents reject it) does not hide the
+            // entries next to it (invariant I16).
+            guard let entries = (hooks[event] as? [Any])?.compactMap({ $0 as? [String: Any] }) else { return false }
             switch agent.schema {
             case .nestedCommandHooks:
                 return entries.contains { entry in
@@ -352,6 +354,16 @@ enum HookInstaller {
     static func installingHooks(in original: [String: Any], agent: AgentConfig) -> [String: Any] {
         var settings = original
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
+        // A first install notes which top-level keys it adds, so uninstall
+        // can take exactly those back out (invariant I16). A file that
+        // already has our hooks says nothing about the original, so the
+        // note from that first install is kept.
+        if settings[addedKeysField] == nil, !hooks.values.contains(where: containsOwnedHook) {
+            var added: [String] = []
+            if !(settings["hooks"] is [String: Any]) { added.append("hooks") }
+            if agent.schema == .directCommandHooks, settings["version"] == nil { added.append("version") }
+            settings[addedKeysField] = added
+        }
         if agent.schema == .directCommandHooks {
             settings["version"] = settings["version"] ?? 1
         }
@@ -359,7 +371,7 @@ enum HookInstaller {
         let commandString = commandString(for: agent)
 
         for event in agent.events {
-            var entries = removingOwnedHooks(hooks[event] as? [[String: Any]] ?? [], schema: agent.schema)
+            var entries = removingOwnedHooks(hooks[event] as? [Any] ?? [], schema: agent.schema)
             entries.append(hookEntry(for: agent, event: event, commandString: commandString))
             hooks[event] = entries
         }
@@ -374,7 +386,7 @@ enum HookInstaller {
         schema: AgentConfig.Schema
     ) {
         for event in retiredEvents {
-            guard let existing = hooks[event] as? [[String: Any]] else { continue }
+            guard let existing = hooks[event] as? [Any] else { continue }
             let entries = removingOwnedHooks(existing, schema: schema)
             if entries.isEmpty {
                 hooks.removeValue(forKey: event)
@@ -391,7 +403,7 @@ enum HookInstaller {
         }
 
         for event in agent.events {
-            guard let existing = hooks[event] as? [[String: Any]] else { continue }
+            guard let existing = hooks[event] as? [Any] else { continue }
             let entries = removingOwnedHooks(existing, schema: agent.schema)
             if entries.isEmpty {
                 hooks.removeValue(forKey: event)
@@ -401,13 +413,43 @@ enum HookInstaller {
         }
         removeOwnedHooks(forRetiredEventsIn: &hooks, schema: agent.schema)
 
-        if hooks.isEmpty {
+        // Without a note from the first install (an install by an older
+        // version), an emptied hooks map goes and `version` stays.
+        let addedPath = addedKeysPath(settingsPath: agent.settingsPath)
+        let added = (try? Data(contentsOf: URL(fileURLWithPath: addedPath)))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] }
+        if hooks.isEmpty, added?.contains("hooks") ?? true {
             settings.removeValue(forKey: "hooks")
         } else {
             settings["hooks"] = hooks
         }
+        // `version` only goes together with the hooks it was added for.
+        if added?.contains("version") == true, settings["hooks"] == nil, settings["version"] as? Int == 1 {
+            settings.removeValue(forKey: "version")
+        }
 
         try writeSettings(settings, settingsPath: agent.settingsPath)
+        try? FileManager.default.removeItem(atPath: addedPath)
+    }
+
+    /// The field of `installingHooks`' result that lists the top-level keys
+    /// a first install added. `writeSettings` moves it into the file at
+    /// `addedKeysPath`, so the agent never reads it.
+    static let addedKeysField = "\u{0}masko-agent-added-keys"
+
+    static func addedKeysPath(settingsPath: String) -> String {
+        settingsPath + ".masko-agent-added"
+    }
+
+    /// True for an event list with an entry, direct or nested, that runs
+    /// our binary.
+    private static func containsOwnedHook(_ value: Any) -> Bool {
+        (value as? [Any] ?? []).contains { element in
+            guard let entry = element as? [String: Any] else { return false }
+            let inner = entry["hooks"] as? [[String: Any]] ?? []
+            return isCurrentCommand(entry["command"] as? String)
+                || inner.contains { isCurrentCommand($0["command"] as? String) }
+        }
     }
 
     /// Copy the compiled hook-sender binary from the app bundle to
@@ -479,11 +521,13 @@ enum HookInstaller {
     /// Masko Agent never shipped another hook command, so only the current
     /// binary counts as ours. There is deliberately no legacy pattern: Masko
     /// for Mac's old `hook-sender.sh` entries belong to Masko for Mac.
-    static func removingOwnedHooks(_ entries: [[String: Any]], schema: AgentConfig.Schema) -> [[String: Any]] {
+    /// An element that is not an object is not ours, so it stays.
+    static func removingOwnedHooks(_ entries: [Any], schema: AgentConfig.Schema) -> [Any] {
         func owned(_ hook: [String: Any]) -> Bool {
             isCurrentCommand(hook["command"] as? String)
         }
-        return entries.compactMap { entry in
+        return entries.compactMap { element -> Any? in
+            guard let entry = element as? [String: Any] else { return element }
             switch schema {
             case .directCommandHooks:
                 return owned(entry) ? nil : entry
@@ -768,11 +812,17 @@ enum HookInstaller {
     }
 
     static func writeSettings(_ settings: [String: Any], settingsPath: String) throws {
+        var settings = settings
+        let added = settings.removeValue(forKey: addedKeysField)
         let data = try JSONSerialization.data(
             withJSONObject: settings,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
         try writeIfChanged(data, toPath: settingsPath)
+        if let added {
+            try JSONSerialization.data(withJSONObject: added)
+                .write(to: URL(fileURLWithPath: addedKeysPath(settingsPath: settingsPath)), options: .atomic)
+        }
     }
 
     /// Writes an agent config file the safe way, for every installer.

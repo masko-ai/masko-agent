@@ -136,6 +136,7 @@ enum GrokHookInstaller {
         if ownsHookFile() {
             try FileManager.default.removeItem(atPath: hooksPath)
         }
+        try disableLeaderMode()
         setExplicitlyDisabled(true)
     }
 
@@ -152,6 +153,11 @@ enum GrokHookInstaller {
     static var commandString: String { HookInstaller.command(source: "grok-build") }
 
     static func leaderSetting(in text: String) -> Bool? {
+        // `cli.use_leader = ...` before the first table sets the same key.
+        for line in rootLines(in: text) {
+            if line.code == "cli.use_leader=true" { return true }
+            if line.code == "cli.use_leader=false" { return false }
+        }
         guard let body = tableBody(named: "cli", in: text) else { return nil }
         for line in body.split(whereSeparator: \.isNewline) {
             let code = line.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
@@ -173,22 +179,124 @@ enum GrokHookInstaller {
             throw InstallError.leaderExplicitlyDisabled(configPath)
         }
 
-        let setting = "# Masko Agent enables direct overlay answers.\nuse_leader = true\n"
         if let headerRange = tableHeaderRange(named: "cli", in: text) {
-            var result = text
-            // A header on the last line, with no line end: the setting goes
-            // on its own line, not glued to the header.
-            let endsLine = text[text.index(before: headerRange.upperBound)].isNewline
-            result.insert(contentsOf: (endsLine ? "" : "\n") + setting, at: headerRange.upperBound)
-            return result
+            return inserting("use_leader = true", after: headerRange, in: text)
+        }
+        // A config that sets cli through dotted keys already defines the
+        // table, so a `[cli]` header would be a second one, which TOML
+        // rejects (invariant I18). The setting joins those keys.
+        if let dotted = rootLines(in: text).last(where: { $0.code.hasPrefix("cli.") && $0.code.contains("=") }) {
+            return inserting("cli.use_leader = true", after: dotted.full, in: text)
         }
 
         var result = text
-        // `last` is a Character, so "\r\n" counts as a line end.
-        if !result.isEmpty && result.last?.isNewline != true { result += "\n" }
+        // Always exactly one line end before our table, so uninstall can take
+        // exactly that one back. The marker goes above the header: it tells
+        // uninstall that the table is ours too.
         if !result.isEmpty { result += "\n" }
-        result += "[cli]\n\(setting)"
+        result += "\(leaderMarker)\n[cli]\nuse_leader = true\n"
         return result
+    }
+
+    /// The comment above every leader setting this app writes. Masko for
+    /// Mac writes "# Masko Desktop enables direct overlay answers.".
+    static let leaderMarker = "# Masko Agent enables direct overlay answers."
+
+    /// Our marker and `setting` on their own lines after `line`. When `line`
+    /// is the last one, with no line end, ours gets none either, so
+    /// uninstall knows to take back the line end before the marker.
+    private static func inserting(_ setting: String, after line: Range<String.Index>, in text: String) -> String {
+        var result = text
+        let endsLine = text[text.index(before: line.upperBound)].isNewline
+        let lines = "\(leaderMarker)\n\(setting)"
+        result.insert(contentsOf: endsLine ? lines + "\n" : "\n" + lines, at: line.upperBound)
+        return result
+    }
+
+    /// `config.toml` without the leader lines `enablingLeaderMode` added,
+    /// and without the `[cli]` table when it added that and it holds nothing
+    /// else (invariant I18). Masko for Mac's setting is not ours and stays.
+    static func removingLeaderMode(from text: String) -> String {
+        let lines = tomlLines(in: text)
+        guard let index = lines.firstIndex(where: { text[$0.content].trimmingCharacters(in: .whitespaces) == leaderMarker }) else {
+            return text
+        }
+        let marker = lines[index]
+        var removed: [Range<String.Index>] = []
+        if index + 2 < lines.count, lines[index + 1].code == "[cli]", lines[index + 2].code == "use_leader=true" {
+            let setting = lines[index + 2]
+            let next = lines[(index + 3)...].first { !$0.code.isEmpty }
+            if next == nil || next?.code.hasPrefix("[") == true {
+                var range = marker.full.lowerBound..<setting.full.upperBound
+                // The line end install put before the table goes too, when
+                // that glues no two lines together.
+                let before = text[..<range.lowerBound]
+                if before.last?.isNewline == true,
+                   range.upperBound == text.endIndex || before.dropLast().isEmpty || before.dropLast().last?.isNewline == true {
+                    range = text.index(before: range.lowerBound)..<range.upperBound
+                }
+                removed = [range]
+            } else {
+                // Someone added keys under our table: the header stays.
+                removed = [marker.full, setting.full]
+            }
+        } else if index + 1 < lines.count, ["use_leader=true", "cli.use_leader=true"].contains(lines[index + 1].code) {
+            let setting = lines[index + 1]
+            var range = marker.full.lowerBound..<setting.full.upperBound
+            // Inserted after a last line with no line end: that line ends
+            // without one again.
+            if setting.full.upperBound == setting.content.upperBound, range.lowerBound > text.startIndex {
+                range = text.index(before: range.lowerBound)..<range.upperBound
+            }
+            removed = [range]
+        }
+        var result = text
+        for range in removed.reversed() {
+            result.removeSubrange(range)
+        }
+        return result
+    }
+
+    private struct TOMLLine {
+        /// The line without its line end.
+        let content: Range<String.Index>
+        /// The line with its line end.
+        let full: Range<String.Index>
+        /// The code before any comment, without spaces or tabs.
+        let code: String
+    }
+
+    private static func tomlLines(in text: String) -> [TOMLLine] {
+        var lines: [TOMLLine] = []
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let lineEnd = text[cursor...].firstIndex(where: \.isNewline) ?? text.endIndex
+            let next = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+            let code = text[cursor..<lineEnd]
+                .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
+                .filter { $0 != " " && $0 != "\t" }
+            lines.append(TOMLLine(content: cursor..<lineEnd, full: cursor..<next, code: String(code)))
+            cursor = next
+        }
+        return lines
+    }
+
+    /// The lines before the first table header: the root table's keys.
+    private static func rootLines(in text: String) -> [TOMLLine] {
+        Array(tomlLines(in: text).prefix { !$0.code.hasPrefix("[") })
+    }
+
+    private static func disableLeaderMode() throws {
+        guard FileManager.default.fileExists(atPath: configPath) else { return }
+        let existing: String
+        do {
+            existing = try String(contentsOf: URL(fileURLWithPath: configPath), encoding: .utf8)
+        } catch {
+            throw InstallError.configUnreadable(configPath)
+        }
+        let updated = removingLeaderMode(from: existing)
+        guard updated != existing else { return }
+        try HookInstaller.writeIfChanged(Data(updated.utf8), toPath: configPath)
     }
 
     private static func managedHookData() throws -> Data {

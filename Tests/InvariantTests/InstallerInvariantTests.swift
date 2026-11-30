@@ -72,7 +72,8 @@ final class InstallerInvariantTests: PropertySuite {
     private static func foreignCommands(in settings: [String: Any]) -> [String: [String]] {
         var result: [String: [String]] = [:]
         for (event, value) in settings["hooks"] as? [String: Any] ?? [:] {
-            let entries = value as? [[String: Any]] ?? []
+            // An element that is not an object holds no command.
+            let entries = (value as? [Any] ?? []).compactMap { $0 as? [String: Any] }
             let commands = entries.flatMap { entry in ((entry["hooks"] as? [[String: Any]]) ?? [entry]).compactMap { $0["command"] as? String } }
                 .filter { !HookInstaller.isCurrentCommand($0) }
             if !commands.isEmpty { result[event] = commands }
@@ -120,12 +121,12 @@ final class InstallerInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLES (open), minimal, all value changes on files the agent
-    /// still reads the same way, except the last: Cursor {} comes back as
-    /// {"version": 1}; {"hooks": {}} comes back as {}; and an event list
-    /// holding a non-object element is read as empty, so install drops the
-    /// valid foreign entry next to it. Agents reject such a list, so it is
-    /// held open.
+    /// COUNTEREXAMPLES (fixed), minimal: Cursor {} came back as
+    /// {"version": 1} and {"hooks": {}} came back as {} (a first install now
+    /// notes the keys it adds, beside the file, and uninstall takes exactly
+    /// those back); and an event list holding a non-object element was read
+    /// as empty, so install dropped the valid foreign entry next to it (now
+    /// every element that is not ours stays, the odd one included).
     func testI16_EdgeFilesThatDoNotRoundTrip() throws {
         let cursor = relocated(HookInstaller.cursor)
         try HookInstaller.writeSettings(HookInstaller.installingHooks(in: [:], agent: cursor), settingsPath: cursor.settingsPath)
@@ -140,17 +141,11 @@ final class InstallerInvariantTests: PropertySuite {
         let foreign: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "/company/policy-check"]]]
         let mixed = HookInstaller.installingHooks(in: ["hooks": ["PreToolUse": ["note", foreign]]], agent: claude)
 
-        // One expected failure per open bug, so a fix or a new break in any
-        // one of them shows.
-        XCTExpectFailure("OPEN I16: Cursor {} comes back as {\"version\": 1}") {
-            XCTAssertTrue(Self.same(cursorBack, [String: Any]()), "Cursor {} came back as \(cursorBack)")
-        }
-        XCTExpectFailure("OPEN I16: {\"hooks\": {}} comes back as {}") {
-            XCTAssertTrue(Self.same(claudeBack, ["hooks": [String: Any]()]), "{\"hooks\":{}} came back as \(claudeBack)")
-        }
-        XCTExpectFailure("OPEN I16: a foreign entry next to a non-object entry is dropped") {
-            XCTAssertEqual(Self.foreignCommands(in: mixed)["PreToolUse"], ["/company/policy-check"], "a foreign entry was dropped")
-        }
+        XCTAssertTrue(Self.same(cursorBack, [String: Any]()), "Cursor {} came back as \(cursorBack)")
+        XCTAssertTrue(Self.same(claudeBack, ["hooks": [String: Any]()]), "{\"hooks\":{}} came back as \(claudeBack)")
+        XCTAssertEqual(Self.foreignCommands(in: mixed)["PreToolUse"], ["/company/policy-check"], "a foreign entry was dropped")
+        XCTAssertEqual(((mixed["hooks"] as? [String: Any])?["PreToolUse"] as? [Any])?.first as? String, "note",
+                       "an element that is not ours was dropped")
     }
 
     // MARK: - I17: Kimi Code config.toml
@@ -179,7 +174,7 @@ final class InstallerInvariantTests: PropertySuite {
     /// HELD on 500 random configs, LF or CRLF, with 0 to 2 final line ends:
     /// install is idempotent, keeps the text before it byte for byte, is
     /// recognized as every event, and uninstall after install gives the text
-    /// back whenever it ended with a blank line (or was empty).
+    /// back byte for byte.
     func testI17_KimiInstallKeepsEveryForeignByte() {
         forAll(runs: 500, generate: { g in Self.toml(&g, pieces: Self.kimiPieces) }) { text in
             let once = try KimiHookInstaller.installingManagedHooks(in: text, managedCommand: Self.kimiCommand)
@@ -189,10 +184,7 @@ final class InstallerInvariantTests: PropertySuite {
             try expectEqual(try KimiHookInstaller.managedEvents(in: once, managedCommand: Self.kimiCommand),
                             Set(KimiHookInstaller.events), "managed events")
             let back = try KimiHookInstaller.removingManagedHooks(from: once, managedCommand: Self.kimiCommand)
-            if text.isEmpty || (text.count >= 2 && text.suffix(2).allSatisfy(\.isNewline)) {
-                try expectEqual(back, text, "uninstall did not give the text back")
-            }
-            try expect(back.hasPrefix(text), "uninstall changed foreign text")
+            try expectEqual(back, text, "uninstall did not give the text back")
         }
     }
 
@@ -212,9 +204,11 @@ final class InstallerInvariantTests: PropertySuite {
                        "a second Connect added a second set")
     }
 
-    /// COUNTEREXAMPLES (open), minimal: "a = 1" (no final line end) comes
-    /// back as "a = 1\n\n"; and a comment another tool wrote between our
-    /// last table and its own header is removed with our table.
+    /// COUNTEREXAMPLES (fixed), minimal: "a = 1" (no final line end) came
+    /// back as "a = 1\n\n" (install now always adds exactly one line end
+    /// before its tables, and removal takes exactly that one back); and a
+    /// comment another tool wrote between our last table and its own header
+    /// was removed with our table (it now stays with that header).
     func testI17_EdgeTextsThatDoNotRoundTrip() throws {
         let plain = try KimiHookInstaller.removingManagedHooks(
             from: try KimiHookInstaller.installingManagedHooks(in: "a = 1", managedCommand: Self.kimiCommand),
@@ -223,12 +217,8 @@ final class InstallerInvariantTests: PropertySuite {
         let installed = try KimiHookInstaller.installingManagedHooks(in: "", managedCommand: Self.kimiCommand)
         let tail = "# other tool\n[[hooks]]\nevent = \"Stop\"\ncommand = \"/usr/bin/other\"\n"
         let removed = try KimiHookInstaller.removingManagedHooks(from: installed + tail, managedCommand: Self.kimiCommand)
-        XCTExpectFailure("OPEN I17: a text without a final line end gets separators") {
-            XCTAssertEqual(plain, "a = 1")
-        }
-        XCTExpectFailure("OPEN I17: a neighbor's comment is removed with our table") {
-            XCTAssertEqual(removed, tail)
-        }
+        XCTAssertEqual(plain, "a = 1")
+        XCTAssertEqual(removed, tail)
     }
 
     // MARK: - I18: Grok Build
@@ -315,11 +305,13 @@ final class InstallerInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLES (open), minimal: uninstall never takes back the
-    /// `use_leader = true` lines install added to config.toml; and a config
-    /// that sets cli through a dotted key (`cli.theme = "dark"`) gets a
-    /// second cli table, which TOML rejects.
-    func testI18_EdgesThatStayOpen() throws {
+    /// COUNTEREXAMPLES (fixed), minimal: uninstall never took back the
+    /// `use_leader = true` lines install added to config.toml (it now
+    /// removes our marked lines, and the `[cli]` table when install added
+    /// it); and a config that sets cli through a dotted key
+    /// (`cli.theme = "dark"`) got a second cli table, which TOML rejects (it
+    /// now gets `cli.use_leader = true` beside that key).
+    func testI18_LeaderEdges() throws {
         try withGrokHome { home in
             let config = GrokHookInstaller.configPath
             try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
@@ -328,12 +320,11 @@ final class InstallerInvariantTests: PropertySuite {
             try GrokHookInstaller.uninstall()
             let after = try String(contentsOfFile: config, encoding: .utf8)
             let dotted = try GrokHookInstaller.enablingLeaderMode(in: "cli.theme = \"dark\"\n")
-            XCTExpectFailure("OPEN I18: use_leader is kept after uninstall") {
-                XCTAssertEqual(after, original)
-            }
-            XCTExpectFailure("OPEN I18: dotted cli keys get a second cli table (invalid TOML)") {
-                XCTAssertEqual(Self.headerCount(dotted), 0, "a [cli] table next to dotted cli keys: \(dotted)")
-            }
+            XCTAssertEqual(after, original)
+            XCTAssertEqual(Self.headerCount(dotted), 0, "a [cli] table next to dotted cli keys: \(dotted)")
+            XCTAssertEqual(GrokHookInstaller.leaderSetting(in: dotted), true)
+            XCTAssertEqual(try GrokHookInstaller.enablingLeaderMode(in: dotted), dotted, "not idempotent")
+            XCTAssertEqual(GrokHookInstaller.removingLeaderMode(from: dotted), "cli.theme = \"dark\"\n")
         }
     }
 
@@ -460,11 +451,14 @@ final class InstallerInvariantTests: PropertySuite {
         }
     }
 
-    /// COUNTEREXAMPLES (open), minimal: a TOML or YAML file with no final
-    /// line end comes back with one; an absent file comes back empty; a
-    /// JSON file without servers comes back with an empty server map; and a
-    /// config another tool rewrote without our comment lines keeps an entry
-    /// that register then refuses forever.
+    /// COUNTEREXAMPLES (fixed), minimal: a TOML or YAML file with no final
+    /// line end came back with one (exactly one line end now goes before
+    /// the block and comes back out); an absent file came back empty (a
+    /// file left with nothing is now removed); a JSON file without servers
+    /// came back with an empty server map (an emptied map now goes); and a
+    /// config another tool rewrote without our comment lines kept an entry
+    /// that register then refused forever (a TOML table that runs our
+    /// bridge is now ours to replace).
     func testI19_EdgeFilesThatDoNotRoundTrip() throws {
         let home = sandbox.directory.appendingPathComponent("edges").path
         let registrar = registrar(home: home)
@@ -493,17 +487,9 @@ final class InstallerInvariantTests: PropertySuite {
         try stripped.write(toFile: toml, atomically: true, encoding: .utf8)
         let refusedForever = (try? registrar.registerMascotMCP(for: .codex)) == nil
 
-        XCTExpectFailure("OPEN I19: a text without a final line end does not come back") {
-            XCTAssertEqual(noFinalNewline, "a = 1")
-        }
-        XCTExpectFailure("OPEN I19: an absent file is left behind") {
-            XCTAssertFalse(absentExists)
-        }
-        XCTExpectFailure("OPEN I19: an empty server map is left behind") {
-            XCTAssertTrue(Self.same(jsonBack, [String: Any]()), "\(jsonBack)")
-        }
-        XCTExpectFailure("OPEN I19: register is refused forever once another tool strips our markers") {
-            XCTAssertFalse(refusedForever)
-        }
+        XCTAssertEqual(noFinalNewline, "a = 1")
+        XCTAssertFalse(absentExists)
+        XCTAssertTrue(Self.same(jsonBack, [String: Any]()), "\(jsonBack)")
+        XCTAssertFalse(refusedForever)
     }
 }

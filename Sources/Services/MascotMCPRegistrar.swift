@@ -247,7 +247,7 @@ struct MascotMCPRegistrar: Sendable {
             return try writeJSON(root, to: path) ? .registered : .alreadyRegistered
         case let .mcpServersTOML(path):
             let text = try readText(path) ?? ""
-            let rest = Self.removingManagedBlock(from: text)
+            let rest = removingUnmarkedTOMLEntry(from: Self.removingManagedBlock(from: text))
             if Self.tomlHasUnmanagedEntry(rest) { throw RegistrationError.occupiedEntry(path: path) }
             return try writeText(Self.appending(managedBlockText(for: format), to: rest), to: path)
                 ? .registered : .alreadyRegistered
@@ -267,7 +267,9 @@ struct MascotMCPRegistrar: Sendable {
                 return .notRegistered
             }
             servers.removeValue(forKey: Self.serverName)
-            root["mcpServers"] = servers
+            // Register adds the map when it is missing, so an empty one goes
+            // (invariant I19), as OpenCode's does.
+            if servers.isEmpty { root.removeValue(forKey: "mcpServers") } else { root["mcpServers"] = servers }
             return try writeJSON(root, to: path) ? .removed : .notRegistered
         case let .openCodeJSON(path):
             guard var root = try readJSON(path), var servers = root["mcp"] as? [String: Any] else {
@@ -278,8 +280,72 @@ struct MascotMCPRegistrar: Sendable {
             return try writeJSON(root, to: path) ? .removed : .notRegistered
         case let .mcpServersTOML(path), let .hermesYAML(path):
             guard let text = try readText(path) else { return .notRegistered }
-            return try writeText(Self.removingManagedBlock(from: text), to: path) ? .removed : .notRegistered
+            var rest = Self.removingManagedBlock(from: text)
+            if case .mcpServersTOML = format { rest = removingUnmarkedTOMLEntry(from: rest) }
+            if rest.isEmpty {
+                // Nothing of the person's was in it: the file goes, so one
+                // that register created is not left behind (invariant I19).
+                try backUp(path)
+                try FileManager.default.removeItem(atPath: path)
+                return .removed
+            }
+            return try writeText(rest, to: path) ? .removed : .notRegistered
         }
+    }
+
+    /// Our `[mcp_servers.masko-agent]` table without the comment lines
+    /// around it, as another tool that rewrote the file leaves it. It runs
+    /// our bridge, so it is ours to replace or remove (invariant I19).
+    private func removingUnmarkedTOMLEntry(from text: String) -> String {
+        guard let range = Self.unmarkedTOMLEntryRange(in: text),
+              let command = Self.tomlStringValue(named: "command", in: String(text[range])),
+              isOurCommand(command) else {
+            return text
+        }
+        var result = text
+        result.removeSubrange(range)
+        return result
+    }
+
+    /// From the `[mcp_servers.masko-agent]` header to the next table that
+    /// is not one of its own sub-tables.
+    private static func unmarkedTOMLEntryRange(in text: String) -> Range<String.Index>? {
+        var start: String.Index?
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let lineEnd = text[cursor...].firstIndex(where: \.isNewline) ?? text.endIndex
+            let next = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+            let line = text[cursor..<lineEnd]
+                .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
+                .trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                let name = line.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
+                    .replacingOccurrences(of: "\"", with: "")
+                let isOurs = name == "mcp_servers.\(serverName)" || name.hasPrefix("mcp_servers.\(serverName).")
+                if let start, !isOurs { return start..<cursor }
+                if start == nil, name == "mcp_servers.\(serverName)" { start = cursor }
+            }
+            cursor = next
+        }
+        return start.map { $0..<text.endIndex }
+    }
+
+    /// A basic-string `key = "..."` value in a TOML table.
+    private static func tomlStringValue(named key: String, in table: String) -> String? {
+        for line in table.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2, parts[0] == key, parts[1].hasPrefix("\"") else { continue }
+            // A TOML basic string reads as a JSON string up to its closing quote.
+            var escaped = false
+            for index in parts[1].indices.dropFirst() {
+                let character = parts[1][index]
+                if character == "\"" && !escaped {
+                    return try? JSONDecoder().decode(String.self, from: Data(parts[1][...index].utf8))
+                }
+                escaped = character == "\\" && !escaped
+            }
+        }
+        return nil
     }
 
     /// True when our entry exists, whatever path it points at. An entry
@@ -292,7 +358,10 @@ struct MascotMCPRegistrar: Sendable {
         case let .openCodeJSON(path):
             guard let entry = (try readJSON(path)?["mcp"] as? [String: Any])?[Self.serverName] else { return false }
             return isOurJSONEntry(entry)
-        case let .mcpServersTOML(path), let .hermesYAML(path):
+        case let .mcpServersTOML(path):
+            guard let text = try readText(path) else { return false }
+            return Self.managedBlock(in: text) != nil || removingUnmarkedTOMLEntry(from: text) != text
+        case let .hermesYAML(path):
             guard let text = try readText(path) else { return false }
             return Self.managedBlock(in: text) != nil
         }
@@ -303,8 +372,11 @@ struct MascotMCPRegistrar: Sendable {
     private func isOurJSONEntry(_ entry: Any) -> Bool {
         guard let entry = entry as? [String: Any] else { return false }
         let command = (entry["command"] as? String) ?? (entry["command"] as? [String])?.first
-        guard let command else { return false }
-        return command == bridgePath || command.hasSuffix("/masko-agent-mcp")
+        return command.map(isOurCommand) ?? false
+    }
+
+    private func isOurCommand(_ command: String) -> Bool {
+        command == bridgePath || command.hasSuffix("/masko-agent-mcp")
     }
 
     func managedBlockText(for format: ConfigFormat) -> String {
@@ -342,14 +414,18 @@ struct MascotMCPRegistrar: Sendable {
         guard let start = text.range(of: blockStart),
               let end = text.range(of: blockEnd, range: start.upperBound..<text.endIndex) else { return text }
         var upper = end.upperBound
-        if upper < text.endIndex, text[upper] == "\n" { upper = text.index(after: upper) }
-        // Also the one blank line `appending` put before the block, and only
-        // that one: the person's own blank lines stay, so removing the block
-        // gives back the text it was appended to (invariant I19).
-        // A Character compare, so a "\r\n" line end before it counts too.
+        if upper < text.endIndex, text[upper].isNewline { upper = text.index(after: upper) }
+        // Also the one line end `appending` put before the block, and only
+        // that one: the person's own line ends stay, so removing the block
+        // gives back the text it was appended to, with or without a final
+        // line end (invariant I19). Not when that would glue two lines.
+        // A Character compare, so a "\r\n" line end counts too.
         var lower = start.lowerBound
         let before = text[..<lower]
-        if before.last == "\n", before.dropLast().last?.isNewline == true { lower = text.index(before: lower) }
+        if before.last?.isNewline == true,
+           upper == text.endIndex || before.dropLast().isEmpty || before.dropLast().last?.isNewline == true {
+            lower = text.index(before: lower)
+        }
         var result = text
         result.removeSubrange(lower..<upper)
         return result
@@ -358,13 +434,9 @@ struct MascotMCPRegistrar: Sendable {
     /// Our block goes last: in TOML a table runs to the next header, so
     /// anything after it would land inside our table.
     static func appending(_ block: String, to text: String) -> String {
-        var result = text
-        if !result.isEmpty {
-            // `last` is a Character, so "\r\n" counts as a line end.
-            if result.last?.isNewline != true { result += "\n" }
-            result += "\n"
-        }
-        return result + block + "\n"
+        // Exactly one line end before the block, whatever the text ends
+        // with, so removal can take exactly that one back.
+        (text.isEmpty ? "" : text + "\n") + block + "\n"
     }
 
     /// An `[mcp_servers.masko-agent]` table (or a `masko-agent` key under
@@ -484,10 +556,13 @@ struct MascotMCPRegistrar: Sendable {
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        if let existing {
-            try existing.write(to: URL(fileURLWithPath: path + Self.backupSuffix), options: .atomic)
-        }
+        try backUp(path)
         try data.write(to: url, options: .atomic)
         return true
+    }
+
+    private func backUp(_ path: String) throws {
+        guard let existing = FileManager.default.contents(atPath: path) else { return }
+        try existing.write(to: URL(fileURLWithPath: path + Self.backupSuffix), options: .atomic)
     }
 }
