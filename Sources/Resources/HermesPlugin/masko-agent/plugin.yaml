@@ -1,5 +1,5 @@
 name: masko-agent
-version: 1.4.0
+version: 1.4.1
 description: "Forward Hermes events, clarify requests and approvals to Masko Agent."
 author: Masko
 kind: standalone

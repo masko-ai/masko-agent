@@ -127,13 +127,15 @@ enum HermesPluginInstaller {
 
         let fm = FileManager.default
         try fm.createDirectory(atPath: hermesPluginsDir, withIntermediateDirectories: true)
-        let tempDir = hermesPluginsDir + "/.\(pluginName).installing"
-        let backupDir = installedPluginDir + ".bak"
+        let (tempDir, backupDir) = installStagingPaths(pluginsDir: hermesPluginsDir)
         var movedExistingPlugin = false
 
         do {
             try? fm.removeItem(atPath: tempDir)
             try? fm.removeItem(atPath: backupDir)
+            // Copies older builds staged inside the plugins folder itself.
+            try? fm.removeItem(atPath: hermesPluginsDir + "/.\(pluginName).installing")
+            try? fm.removeItem(atPath: installedPluginDir + ".bak")
             try fm.copyItem(at: sourceURL, to: URL(fileURLWithPath: tempDir))
 
             if fm.fileExists(atPath: installedPluginDir) {
@@ -158,6 +160,14 @@ enum HermesPluginInstaller {
             )
             throw error
         }
+    }
+
+    /// Where install stages the new copy and keeps the old one: beside the
+    /// plugins folder, never inside it, so a crash between the two moves
+    /// cannot leave Hermes a second copy of the plugin to load (invariant I20).
+    static func installStagingPaths(pluginsDir: String) -> (temp: String, backup: String) {
+        let parent = (pluginsDir as NSString).deletingLastPathComponent
+        return (parent + "/.\(pluginName).installing", parent + "/.\(pluginName).bak")
     }
 
     /// The token file stays: hook-sender and the OpenCode plugin read the
@@ -298,7 +308,8 @@ enum HermesPluginInstaller {
 
     /// One indentation walk over config.yaml shared by the reader and the
     /// remover, so both always agree on which lines are plugin lists. Blank
-    /// lines never end a list.
+    /// lines never end a list. Lines are split on LF only: a CRLF file keeps
+    /// its CR inside each raw line, so the remover gives it back unchanged.
     private static func pluginConfigLines(_ config: String) -> [(raw: String, kind: PluginConfigLine)] {
         var lines: [(raw: String, kind: PluginConfigLine)] = []
         var pluginsIndent: Int?
@@ -306,7 +317,7 @@ enum HermesPluginInstaller {
         var activeList: String?
         var activeListIndent: Int?
 
-        for rawLine in config.components(separatedBy: .newlines) {
+        for rawLine in config.components(separatedBy: "\n") {
             let line = rawLine.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             let indent = line.prefix { $0 == " " || $0 == "\t" }.count
@@ -370,11 +381,14 @@ enum HermesPluginInstaller {
         return (plugins["enabled"] ?? [], plugins["disabled"] ?? [])
     }
 
+    /// Only the lines that enable or disable masko-agent change; every other
+    /// byte, including other plugins' order, quotes and comments, stays
+    /// (invariant I20).
     static func configRemovingPlugin(_ config: String) -> String {
         pluginConfigLines(config).compactMap { line -> String? in
             switch line.kind {
-            case let .listHeader(list, isInline, _) where isInline:
-                return inlineListRemovingPlugin(from: line.raw, key: list)
+            case let .listHeader(_, isInline, _) where isInline:
+                return inlineListRemovingPlugin(from: line.raw)
             case let .listItem(_, plugin) where plugin == pluginName:
                 return nil
             default:
@@ -395,10 +409,27 @@ enum HermesPluginInstaller {
         }
     }
 
-    private static func inlineListRemovingPlugin(from line: String, key: String) -> String {
-        let indent = String(line.prefix { $0 == " " || $0 == "\t" })
-        let plugins = inlinePlugins(from: line).filter { $0 != pluginName }
-        return "\(indent)\(key): [\(plugins.sorted().joined(separator: ", "))]"
+    /// The raw line with only the masko-agent item taken out of its `[...]`;
+    /// a line without it comes back unchanged.
+    private static func inlineListRemovingPlugin(from line: String) -> String {
+        let code = line[..<(line.firstIndex(of: "#") ?? line.endIndex)]
+        guard let start = code.firstIndex(of: "["),
+              let end = code.lastIndex(of: "]"),
+              start < end else {
+            return line
+        }
+        let items = line[line.index(after: start)..<end]
+            .split(separator: ",", omittingEmptySubsequences: false)
+            .map(String.init)
+        let unquoted = CharacterSet(charactersIn: " \"'")
+        var kept = items.filter { $0.trimmingCharacters(in: unquoted) != pluginName }
+        guard kept.count != items.count else { return line }
+        if let first = items.first, let keptFirst = kept.first, keptFirst != first {
+            // The new first item keeps the spacing the old one had after `[`.
+            kept[0] = String(first.prefix { $0 == " " }) + keptFirst.drop { $0 == " " }
+        }
+        let inner = kept.allSatisfy { $0.trimmingCharacters(in: unquoted).isEmpty } ? "" : kept.joined(separator: ",")
+        return String(line[...start]) + inner + String(line[end...])
     }
 
     private static func removePluginFromConfigFile() throws {

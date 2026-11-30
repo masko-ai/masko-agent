@@ -98,10 +98,29 @@ enum GrokHookInstaller {
         )
     }
 
+    /// True when the hook file is one Masko Agent wrote, in this version or
+    /// an older one with other events: every hook in it runs our command.
+    /// `isRegistered` asks for every current event, so it cannot tell an
+    /// older install of ours from another tool's file (invariant I18).
+    static func ownsHookFile() -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: hooksPath)),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let hooks = root["hooks"] as? [String: Any], !hooks.isEmpty else {
+            return false
+        }
+        return hooks.values.allSatisfy { value in
+            guard let groups = value as? [[String: Any]], !groups.isEmpty else { return false }
+            return groups.allSatisfy { group in
+                guard let handlers = group["hooks"] as? [[String: Any]], !handlers.isEmpty else { return false }
+                return handlers.allSatisfy { ($0["command"] as? String).map(isOwned) ?? false }
+            }
+        }
+    }
+
     static func install() throws {
         try HookInstaller.ensureBinaryExists()
         let hookURL = URL(fileURLWithPath: hooksPath)
-        if FileManager.default.fileExists(atPath: hooksPath), !isRegistered() {
+        if FileManager.default.fileExists(atPath: hooksPath), !ownsHookFile() {
             throw InstallError.occupiedHookPath(hooksPath)
         }
         try FileManager.default.createDirectory(
@@ -114,7 +133,7 @@ enum GrokHookInstaller {
     }
 
     static func uninstall() throws {
-        if isRegistered() {
+        if ownsHookFile() {
             try FileManager.default.removeItem(atPath: hooksPath)
         }
         setExplicitlyDisabled(true)
@@ -122,7 +141,8 @@ enum GrokHookInstaller {
 
     @discardableResult
     static func syncLaunchHooks() throws -> Bool {
-        guard isRegistered() else { return false }
+        // An older install of ours is refreshed to the current events.
+        guard ownsHookFile() else { return false }
         try install()
         return true
     }
@@ -156,12 +176,16 @@ enum GrokHookInstaller {
         let setting = "# Masko Agent enables direct overlay answers.\nuse_leader = true\n"
         if let headerRange = tableHeaderRange(named: "cli", in: text) {
             var result = text
-            result.insert(contentsOf: setting, at: headerRange.upperBound)
+            // A header on the last line, with no line end: the setting goes
+            // on its own line, not glued to the header.
+            let endsLine = text[text.index(before: headerRange.upperBound)].isNewline
+            result.insert(contentsOf: (endsLine ? "" : "\n") + setting, at: headerRange.upperBound)
             return result
         }
 
         var result = text
-        if !result.isEmpty && !result.hasSuffix("\n") { result += "\n" }
+        // `last` is a Character, so "\r\n" counts as a line end.
+        if !result.isEmpty && result.last?.isNewline != true { result += "\n" }
         if !result.isEmpty { result += "\n" }
         result += "[cli]\n\(setting)"
         return result
@@ -204,11 +228,14 @@ enum GrokHookInstaller {
     private static func tableHeaderRange(named name: String, in text: String) -> Range<String.Index>? {
         var cursor = text.startIndex
         while cursor < text.endIndex {
-            let lineEnd = text[cursor...].firstIndex(of: "\n") ?? text.endIndex
+            let lineEnd = text[cursor...].firstIndex(where: \.isNewline) ?? text.endIndex
             let line = text[cursor..<lineEnd]
                 .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if line == "[\(name)]" {
+            // `[ cli ]` is the same table: a second `[cli]` would make the
+            // file invalid TOML (invariant I18).
+            let compact = line.filter { $0 != " " && $0 != "\t" }
+            if compact == "[\(name)]" {
                 let end = lineEnd < text.endIndex ? text.index(after: lineEnd) : lineEnd
                 return cursor..<end
             }
@@ -222,7 +249,7 @@ enum GrokHookInstaller {
         var end = text.endIndex
         var cursor = header.upperBound
         while cursor < text.endIndex {
-            let lineEnd = text[cursor...].firstIndex(of: "\n") ?? text.endIndex
+            let lineEnd = text[cursor...].firstIndex(where: \.isNewline) ?? text.endIndex
             let line = text[cursor..<lineEnd]
                 .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespacesAndNewlines)

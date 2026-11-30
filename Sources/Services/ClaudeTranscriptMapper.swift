@@ -26,6 +26,10 @@ enum ClaudeTranscriptMapper {
         /// `end_turn` => the agent finished and is awaiting the user.
         /// `tool_use` => more work is coming; the agent is still active.
         let stopReason: String?
+        /// `message.id`. Claude Code writes one line per content block of a
+        /// response (thinking, text, each tool use), every one with this id
+        /// and the same usage, so the usage counts once per id.
+        var messageId: String? = nil
 
         var endedTurn: Bool { stopReason == "end_turn" }
         var hasTokens: Bool { inputTokens + outputTokens > 0 }
@@ -49,7 +53,8 @@ enum ClaudeTranscriptMapper {
             outputTokens: intValue(usage["output_tokens"]),
             cacheReadTokens: intValue(usage["cache_read_input_tokens"]),
             cacheCreationTokens: intValue(usage["cache_creation_input_tokens"]),
-            stopReason: message["stop_reason"] as? String
+            stopReason: message["stop_reason"] as? String,
+            messageId: message["id"] as? String
         )
     }
 

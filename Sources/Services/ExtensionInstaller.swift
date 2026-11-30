@@ -11,7 +11,7 @@ enum ExtensionInstaller {
     typealias VSCodeConfig = (bundleId: String, command: String, scheme: String, paths: [String], skipAutoInstall: Bool)
 
     /// VS Code-family IDEs: (bundleId, CLI command, URI scheme, common CLI paths, skipAutoInstall)
-    private static let vscodeConfigs: [VSCodeConfig] = [
+    static let vscodeConfigs: [VSCodeConfig] = [
         (
             "com.todesktop.230313mzl4w4u92",
             "cursor",
@@ -149,8 +149,11 @@ enum ExtensionInstaller {
     /// Returns per-IDE detection and installation status for all supported IDEs.
     /// `vscodeState` finds one VS Code-family IDE's state by running its
     /// command-line tool; tests replace it to see which IDEs are probed.
-    static func allIDEStatuses(vscodeState: (VSCodeConfig) -> IDEStatus.State = vscodeState) -> [IDEStatus] {
-        var statuses = vscodeConfigs.compactMap { ide -> IDEStatus? in
+    static func allIDEStatuses(
+        configs: [VSCodeConfig] = vscodeConfigs,
+        vscodeState: (VSCodeConfig) -> IDEStatus.State = vscodeState
+    ) -> [IDEStatus] {
+        var statuses = configs.compactMap { ide -> IDEStatus? in
             // Honor skipAutoInstall on the read path. Probing the CLI of an
             // IDE marked skipAutoInstall (e.g. Antigravity) would shell out
             // `<cli> --list-extensions`, which crashes the host with SIGABRT
@@ -197,6 +200,11 @@ enum ExtensionInstaller {
         }
     }
 
+    /// The IDEs `install()` may run the command-line tool of. Pure.
+    static func autoInstallTargets(_ configs: [VSCodeConfig]) -> [VSCodeConfig] {
+        configs.filter { !$0.skipAutoInstall }
+    }
+
     /// Install the extension into all detected IDEs (skips IDEs with skipAutoInstall)
     static func install() throws {
         var installed = false
@@ -204,8 +212,7 @@ enum ExtensionInstaller {
         // VS Code family: install via CLI
         let vsixPath = bundledVSIXPath()
         if FileManager.default.fileExists(atPath: vsixPath) {
-            for ide in vscodeConfigs {
-                if ide.skipAutoInstall { continue }
+            for ide in autoInstallTargets(vscodeConfigs) {
                 guard let cliPath = resolveCommand(ide) else { continue }
                 let result = try SafeProcessRunner.run(
                     executablePath: cliPath,

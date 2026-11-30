@@ -125,7 +125,7 @@ final class SessionSwitcherStore {
     /// Auto-dismiss after 5 seconds of no interaction to prevent stuck keyboard capture.
     private func resetAutoDismissTimer() {
         autoDismissTimer?.invalidate()
-        autoDismissTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: false) { [weak self] _ in
+        autoDismissTimer = Timer.scheduledTimer(withTimeInterval: IdleAutoDismiss.delay, repeats: false) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.isActive else { return }
                 self.close()

@@ -86,6 +86,15 @@ final class ClaudeCodeSource: LocalHookConnector {
     /// hook-vs-JSONL dedup).
     private var hookLifecycleKeys: [String: Date] = [:]
     private let hookDedupTTL: TimeInterval = 30
+    /// When each session's current turn began (its UserPromptSubmit hook, or
+    /// the monitor's when that hook was missed) and when its last turn ended
+    /// (a Stop from either). A hook Stop from before the current turn began
+    /// never hides this turn's end, and a hook prompt from before the last
+    /// end never hides the next turn's start (invariant I31).
+    private var turnStarts: [String: Date] = [:]
+    private var turnEnds: [String: Date] = [:]
+    /// The clock, replaced in tests.
+    var now: () -> Date = Date.init
 
     /// Called for every passive event this source produces.
     var onEvent: ((AgentEvent) -> Void)?
@@ -143,9 +152,11 @@ final class ClaudeCodeSource: LocalHookConnector {
         if let sessionId = event.sessionId, !sessionId.isEmpty {
             switch event.eventType {
             case .userPromptSubmit:
-                hookLifecycleKeys[dedupKey(.userPromptSubmit, sessionId)] = Date()
+                hookLifecycleKeys[dedupKey(.userPromptSubmit, sessionId)] = now()
+                turnStarts[sessionId] = now()
             case .stop, .sessionEnd:
-                hookLifecycleKeys[dedupKey(.stop, sessionId)] = Date()
+                hookLifecycleKeys[dedupKey(.stop, sessionId)] = now()
+                turnEnds[sessionId] = now()
             default:
                 break
             }
@@ -158,25 +169,65 @@ final class ClaudeCodeSource: LocalHookConnector {
     /// start, Stop on turn end). Suppressed when the matching real hook fired
     /// for the same session recently, so the hook stays the instant fast path
     /// and the monitor only fills the gap when a hook is missed.
-    private func routeMonitorEvent(_ event: AgentEvent) {
+    func routeMonitorEvent(_ event: AgentEvent) {
         guard let eventType = event.eventType, let sessionId = event.sessionId else {
             onEvent?(event)
             return
         }
+        let now = now()
         if let seenAt = hookLifecycleKeys[dedupKey(eventType, sessionId)],
-           Date().timeIntervalSince(seenAt) < hookDedupTTL {
+           now.timeIntervalSince(seenAt) < hookDedupTTL,
+           !belongsToALaterTurn(event, eventType, hookSeenAt: seenAt, sessionId: sessionId) {
             return
+        }
+        switch eventType {
+        case .userPromptSubmit: turnStarts[sessionId] = now
+        case .stop: turnEnds[sessionId] = now
+        default: break
         }
         onEvent?(event)
     }
+
+    /// True when the hook event that would hide `event` came before the turn
+    /// `event` is about: a hook Stop before the current turn began, or a hook
+    /// prompt before the last turn ended.
+    private func belongsToALaterTurn(
+        _ event: AgentEvent,
+        _ eventType: HookEventType,
+        hookSeenAt: Date,
+        sessionId: String
+    ) -> Bool {
+        switch eventType {
+        case .stop:
+            guard Self.isTurnEnd(event), let start = turnStarts[sessionId] else { return false }
+            return start > hookSeenAt
+        case .userPromptSubmit:
+            guard let end = turnEnds[sessionId] else { return false }
+            return end > hookSeenAt
+        default:
+            return false
+        }
+    }
+
+    /// The monitor's close of the turn running now, as opposed to the close
+    /// of the previous turn it writes when a new prompt supersedes it.
+    private static func isTurnEnd(_ event: AgentEvent) -> Bool {
+        event.reason != "transcript_superseded_by_new_prompt"
+    }
+
+
 
     private func dedupKey(_ eventType: HookEventType, _ sessionId: String) -> String {
         "\(eventType.rawValue)|\(sessionId)"
     }
 
     private func sweepExpiredLifecycleKeys() {
-        let cutoff = Date().addingTimeInterval(-hookDedupTTL)
+        let cutoff = now().addingTimeInterval(-hookDedupTTL)
         hookLifecycleKeys = hookLifecycleKeys.filter { $0.value >= cutoff }
+        // An expired start or end is older than every live hook key, so
+        // dropping it never changes `belongsToALaterTurn`.
+        turnStarts = turnStarts.filter { $0.value >= cutoff }
+        turnEnds = turnEnds.filter { $0.value >= cutoff }
     }
 
     /// Start a blocking permission interaction for a Claude-shaped hook

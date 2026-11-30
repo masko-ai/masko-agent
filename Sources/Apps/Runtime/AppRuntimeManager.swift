@@ -335,6 +335,9 @@ final class AppRuntimeManager {
             return .started
         } catch {
             detachManagedSubscriptions(for: app.id, bus: startContext.bus)
+            // What the app asked for before it failed goes with it, also
+            // while other apps keep running.
+            startContext.mascotControl.clear(source: app.id)
             if runningApps.isEmpty {
                 clearRuntimeBindings(bus: startContext.bus, mascotControl: startContext.mascotControl)
             }

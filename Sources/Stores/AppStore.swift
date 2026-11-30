@@ -374,6 +374,20 @@ final class AppStore {
         }
     }
 
+    /// After a removal that did not choose the next mascot itself: the
+    /// active id never names a mascot that left the library (invariant I36).
+    func reconcileActiveMascotIfRemoved() {
+        guard let activeMascotId,
+              !mascotStore.mascots.contains(where: { $0.id == activeMascotId && $0.isAllowedLibraryMascot }) else {
+            return
+        }
+        if let overlayManager {
+            reconcileActiveMascotAfterLibrarySync(overlayManager: overlayManager, activateIfNeeded: true)
+        } else {
+            setActiveMascotId(nil)
+        }
+    }
+
     @discardableResult
     func reconcileActiveMascotAfterLibrarySync(
         overlayManager: OverlayManager,
@@ -399,6 +413,10 @@ final class AppStore {
         if activeMascotId != mascot.id {
             setActiveMascotId(mascot.id)
         }
+        assert(
+            activeMascotId.map { id in mascotStore.mascots.contains { $0.id == id && $0.isAllowedLibraryMascot } } ?? true,
+            "activeMascotId must name an allowed library mascot after a reconcile"
+        )
         guard activateIfNeeded, overlayManager.isOverlayEnabled else {
             if !overlayManager.isOverlayActive {
                 overlayManager.replacePersistentMascotRestoreConfig(mascot.config)
@@ -996,8 +1014,10 @@ final class AppStore {
                 )
                 return mascot.id
             },
-            removeDevMascots: { [mascotStore] request in
-                mascotStore.removeDevMascots(slug: request.slug, name: request.name)
+            removeDevMascots: { [weak self, mascotStore] request in
+                let removed = mascotStore.removeDevMascots(slug: request.slug, name: request.name)
+                self?.reconcileActiveMascotIfRemoved()
+                return removed
             },
             useMascot: { [weak self] id in
                 guard let self, let overlayManager = self.overlayManager else {

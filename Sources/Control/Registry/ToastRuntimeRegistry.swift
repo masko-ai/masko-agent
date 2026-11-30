@@ -4,7 +4,8 @@ struct ToastState {
     let notification: NotificationMessage
     let startedAt: Date
     let expiresAt: Date
-    let timer: Timer
+    /// Stops the toast's expiry.
+    let cancelExpiry: () -> Void
     let sessionId: String?
     let dedupeKey: String?
     let lifecycleIdentity: MaskoSurfaceLifecycleIdentity?
@@ -12,7 +13,35 @@ struct ToastState {
 
 @MainActor
 final class ToastRuntimeRegistry {
+    /// Starts the expiry of one toast after a delay and returns how to stop
+    /// it. Injected so tests run expiry on their own clock.
+    typealias ExpiryScheduler = @MainActor (
+        _ delay: TimeInterval,
+        _ fire: @escaping @MainActor () -> Void
+    ) -> () -> Void
+
     private(set) var toasts: [UUID: ToastState] = [:]
+    private let now: () -> Date
+    private let scheduleExpiry: ExpiryScheduler
+
+    init(
+        now: @escaping () -> Date = Date.init,
+        scheduleExpiry: @escaping ExpiryScheduler = ToastRuntimeRegistry.timerExpiry
+    ) {
+        self.now = now
+        self.scheduleExpiry = scheduleExpiry
+    }
+
+    /// One run-loop timer per toast.
+    static func timerExpiry(
+        _ delay: TimeInterval,
+        _ fire: @escaping @MainActor () -> Void
+    ) -> () -> Void {
+        let timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
+            Task { @MainActor in fire() }
+        }
+        return { timer.invalidate() }
+    }
 
     var orderedToasts: [ToastState] {
         toasts.values.sorted { $0.startedAt < $1.startedAt }
@@ -28,15 +57,15 @@ final class ToastRuntimeRegistry {
     ) {
         let message = delivery.message
         replaceActiveToast(matching: delivery)
-        let now = Date()
-        let timer = Timer.scheduledTimer(withTimeInterval: max(delivery.duration, 0.1), repeats: false) { _ in
-            Task { @MainActor in onExpire(message.id) }
+        let now = now()
+        let cancelExpiry = scheduleExpiry(max(delivery.duration, 0.1)) {
+            onExpire(message.id)
         }
         toasts[message.id] = ToastState(
             notification: message,
             startedAt: now,
             expiresAt: now.addingTimeInterval(delivery.duration),
-            timer: timer,
+            cancelExpiry: cancelExpiry,
             sessionId: delivery.sessionId,
             dedupeKey: delivery.dedupeKey,
             lifecycleIdentity: delivery.lifecycleIdentity
@@ -60,7 +89,7 @@ final class ToastRuntimeRegistry {
     @discardableResult
     func dismiss(id: UUID) -> Bool {
         guard let state = toasts.removeValue(forKey: id) else { return false }
-        state.timer.invalidate()
+        state.cancelExpiry()
         return true
     }
 
@@ -77,7 +106,7 @@ final class ToastRuntimeRegistry {
 
     func clear() {
         for state in toasts.values {
-            state.timer.invalidate()
+            state.cancelExpiry()
         }
         toasts.removeAll()
     }

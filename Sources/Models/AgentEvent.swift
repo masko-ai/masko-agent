@@ -96,8 +96,15 @@ struct AgentEvent: Identifiable, Codable {
         guard let source else {
             return Self.looksLikeCursorHookName(hookEventName) ? .cursor : .claude
         }
+        return Self.assistantClientKind(forSource: source)
+    }
+
+    /// The one table that names an agent from a `source` string;
+    /// ``AgentSource/init(rawSource:)`` reads it too, so the two never
+    /// disagree (invariant I30).
+    static func assistantClientKind(forSource source: String) -> AssistantClientKind {
         let value = source.lowercased()
-        if value == "claude-code" || value == "claude" {
+        if value == "claude-code" || value == "claude" || value == "claude_code" || value == "claudecode" {
             return .claude
         }
         if value == "cursor" || value.hasPrefix("cursor-") {
@@ -125,6 +132,18 @@ struct AgentEvent: Identifiable, Codable {
             return .hermes
         }
         return .unknown
+    }
+
+    /// The same text for equal tool inputs, whatever their key order: a
+    /// dedupe key part. Empty for no input.
+    static func stableDigest(_ input: [String: AnyCodable]?) -> String {
+        guard let input, !input.isEmpty else { return "" }
+        let object = input.mapValues(\.value)
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+            return ""
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Cursor's hook names are the ones Masko installs for it.

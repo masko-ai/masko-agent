@@ -322,6 +322,7 @@ final class NotificationStore {
     }
 
     func collapseInteraction(id: UUID) {
+        guard activeInteractions.entry(for: id) != nil else { return }
         collapsed.insert(id)
     }
 
@@ -371,6 +372,10 @@ final class NotificationStore {
     func interactionState(for id: UUID) -> RequestInteractionState {
         activeInteractions.interactionState(for: id)
     }
+
+    /// Live entry ids, and the ids holding runtime state, for the invariant tests.
+    var activeInteractionIDsForTesting: Set<UUID> { activeInteractions.activeTransportIDs }
+    var activeInteractionRuntimeStateIDsForTesting: Set<UUID> { activeInteractions.runtimeStateIDsForTesting }
 
     // MARK: Query helpers
 
@@ -446,14 +451,22 @@ final class NotificationStore {
     /// sign-in/sign-out, resolve and drop the live transports before rebinding
     /// so approvals from the previous account cannot leak into the next setup.
     private func resetActiveInteractionRuntimeForStorageBoundary() {
-        let drainedIDs = activeInteractions.drainForShutdown()
-        for id in drainedIDs {
-            update(id: id) { $0.resolution = .unknown; $0.isActive = false; $0.resolvedAt = Date() }
+        let drained = activeInteractions.drainForShutdown()
+        for interaction in drained {
+            update(id: interaction.id) { $0.resolution = .unknown; $0.isActive = false; $0.resolvedAt = Date() }
         }
         collapsed.removeAll()
-        if !drainedIDs.isEmpty {
+        if !drained.isEmpty {
             reload()
             emitActiveInteractionContentChanged()
+        }
+        // Each card ends like any other removal, so the caller parked on it
+        // resumes and its app clears the attention it holds (invariant I02).
+        for interaction in drained {
+            let resolution = interaction.execution.resolution
+            InteractionEnding.removed.reporting(for: resolution.requestId) {
+                interactionDidResolve(resolution: resolution, outcome: .unknown)
+            }
         }
     }
 

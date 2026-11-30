@@ -65,7 +65,7 @@ let package = Package(
             name: "maskoTests",
             dependencies: ["masko", "MCPBridgeCore"],
             path: "Tests",
-            exclude: ["Fixtures", "EventBusTests/Fixtures"]
+            exclude: ["Fixtures", "EventBusTests/Fixtures", "InvariantTests/Python"]
         )
     ]
 )

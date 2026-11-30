@@ -31,7 +31,12 @@ enum AgentInstallToken {
     static var fileURL: URL {
         let bundle = Bundle.main.bundleIdentifier ?? releaseBundleId
         let name = bundle == releaseBundleId ? "install-token" : "install-token-\(bundle)"
-        return FileManager.default.homeDirectoryForCurrentUser
+        // Tests never read or write the person's real token file.
+        let home = NSClassFromString("XCTest") != nil
+            ? FileManager.default.temporaryDirectory
+                .appendingPathComponent("masko-tests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            : FileManager.default.homeDirectoryForCurrentUser
+        return home
             .appendingPathComponent(".masko-agent", isDirectory: true)
             .appendingPathComponent(name)
     }

@@ -129,10 +129,17 @@ enum HookInstaller {
     /// into the launch environment; a value set only in the user's shell rc is
     /// not visible here. This still beats hardcoding and matches the monitor.
     static var codexHome: String {
-        if let home = ProcessInfo.processInfo.environment["CODEX_HOME"], !home.isEmpty {
-            return home
+        codexHome(environment: ProcessInfo.processInfo.environment, home: NSHomeDirectory())
+    }
+
+    /// The one rule for Codex's folder, shared by the hooks path, the MCP
+    /// config path and the session log root so they never disagree.
+    static func codexHome(environment: [String: String], home: String) -> String {
+        if let value = environment["CODEX_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty {
+            return value
         }
-        return NSHomeDirectory() + "/.codex"
+        return home + "/.codex"
     }
 
     static let codex = AgentConfig(
@@ -281,26 +288,33 @@ enum HookInstaller {
     /// coverage without silently enabling a new hook surface.
     @discardableResult
     static func syncLaunchHooks() throws -> Bool {
-        var changed = false
-        if !isExplicitlyDisabled(agent: claude) {
-            try install(agent: claude)
-            changed = true
-        }
-        if isRegistered(agent: codex) {
-            try install(agent: codex)
-            changed = true
-        }
-        if isRegistered(agent: cursor) {
-            try install(agent: cursor)
-            changed = true
-        }
-        // Extra Claude accounts: registry membership is the opt-in, so keep
-        // their hooks installed (and current after app updates) on launch.
-        for (_, config) in claudeExtraConfigs {
+        let targets = launchSyncTargets(
+            claudeDisabled: isExplicitlyDisabled(agent: claude),
+            codexRegistered: isRegistered(agent: codex),
+            cursorRegistered: isRegistered(agent: cursor),
+            extraClaudeConfigs: claudeExtraConfigs.map(\.config)
+        )
+        for config in targets {
             try install(agent: config)
-            changed = true
         }
-        return changed
+        return !targets.isEmpty
+    }
+
+    /// Which agents the launch sync installs, in order. Pure. Claude unless
+    /// the person disconnected it, Codex and Cursor only when their hooks
+    /// already exist, and every extra Claude account (registry membership is
+    /// the opt-in, so their hooks stay current after app updates).
+    static func launchSyncTargets(
+        claudeDisabled: Bool,
+        codexRegistered: Bool,
+        cursorRegistered: Bool,
+        extraClaudeConfigs: [AgentConfig]
+    ) -> [AgentConfig] {
+        var targets: [AgentConfig] = []
+        if !claudeDisabled { targets.append(claude) }
+        if codexRegistered { targets.append(codex) }
+        if cursorRegistered { targets.append(cursor) }
+        return targets + extraClaudeConfigs
     }
 
     // MARK: - Generic install / uninstall
@@ -642,7 +656,8 @@ enum HookInstaller {
     }
 
     static func shellEscaped(_ value: String) -> String {
-        if value.rangeOfCharacter(from: CharacterSet(charactersIn: " \t\n'\"\\$&;()<>|*?[]{}!`~#%^=")) == nil {
+        // An empty word would vanish from the command line, so it is quoted.
+        if !value.isEmpty, value.rangeOfCharacter(from: CharacterSet(charactersIn: " \t\n'\"\\$&;()<>|*?[]{}!`~#%^=")) == nil {
             return value
         }
         return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"

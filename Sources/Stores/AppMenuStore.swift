@@ -518,23 +518,40 @@ final class AppMenuStore {
         lastInteractionAt = Date()
         guard autoDismissTask == nil else { return }
         autoDismissTask = Task { [weak self] in
+            var wait = IdleAutoDismiss.delay
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard let self, self.isActive, !self.isPointerInside else { return }
-                    guard let lastInteractionAt = self.lastInteractionAt else {
-                        self.close(reason: "auto_dismiss")
-                        self.onAutoDismiss?()
-                        return
+                let next: TimeInterval? = await MainActor.run {
+                    guard let self, self.isActive else { return nil }
+                    // Someone reading the dial is not idle: look again later.
+                    guard !self.isPointerInside else { return IdleAutoDismiss.delay }
+                    if let left = IdleAutoDismiss.remaining(since: self.lastInteractionAt, now: Date()) {
+                        return left
                     }
-                    if Date().timeIntervalSince(lastInteractionAt) >= 5.0 {
-                        self.close(reason: "auto_dismiss")
-                        self.onAutoDismiss?()
-                    }
+                    self.close(reason: "auto_dismiss")
+                    self.onAutoDismiss?()
+                    return nil
                 }
+                guard let next else { return }
+                wait = next
             }
         }
+    }
+}
+
+/// The idle rule of the session switcher and the quick actions menu: they
+/// close by themselves `delay` seconds after the last interaction.
+enum IdleAutoDismiss {
+    static let delay: TimeInterval = 5.0
+
+    /// Seconds still to wait at `now`, or nil when the surface closes now.
+    /// A check that wakes early waits only the rest, so the close comes
+    /// `delay` after the last interaction, never a whole period later.
+    static func remaining(since lastInteractionAt: Date?, now: Date) -> TimeInterval? {
+        guard let lastInteractionAt else { return nil }
+        let left = delay - now.timeIntervalSince(lastInteractionAt)
+        return left > 0 ? left : nil
     }
 }
 

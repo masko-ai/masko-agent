@@ -48,12 +48,16 @@ final class TokenLedger {
     /// Loaded from DB on init, persisted after each read.
     private var sessionFileOffsets: [String: UInt64] = [:]
     /// Last cumulative token counts per session (for Codex delta calculation).
-    /// In-memory only: after an app restart mid-Codex-session the baseline resets
-    /// to (0,0), so the first post-restart event's delta equals the FULL running
-    /// total and over-counts once (not delta=0). This only inflates the local,
-    /// display-only usage stat; a durable fix would persist the baseline or seed
-    /// it from the session's already-stored token_events on first event.
+    /// After a launch or an account switch, a session's first event seeds it
+    /// from the rows already stored for that session, which add up to the
+    /// last total seen, so a restart mid-session never counts the whole
+    /// running total again (invariant I34).
     private var lastCumulativeTokens: [String: (input: Int, output: Int)] = [:]
+    /// The last few Claude response ids counted per session: the lines of one
+    /// response are next to each other, and a read can end between them.
+    /// In memory: a restart between two lines of one response, a window of
+    /// milliseconds, can count that response twice.
+    private var countedMessageIds: [String: [String]] = [:]
 
     init(database: AppDatabase = .shared) {
         self.dbQueue = database.dbQueue
@@ -67,6 +71,7 @@ final class TokenLedger {
         totalsBackfillScheduled = false
         sessionFileOffsets.removeAll()
         lastCumulativeTokens.removeAll()
+        countedMessageIds.removeAll()
         loadFileOffsets()
         refreshTotals()
     }
@@ -118,7 +123,7 @@ final class TokenLedger {
         let currentOutput = event.outputTokens ?? 0
         guard currentInput + currentOutput > 0 else { return }
 
-        let last = lastCumulativeTokens[sessionId] ?? (input: 0, output: 0)
+        let last = lastCumulativeTokens[sessionId] ?? storedCodexTotals(sessionId: sessionId)
         let deltaInput = max(0, currentInput - last.input)
         let deltaOutput = max(0, currentOutput - last.output)
         lastCumulativeTokens[sessionId] = (input: currentInput, output: currentOutput)
@@ -132,6 +137,23 @@ final class TokenLedger {
             input: deltaInput, output: deltaOutput,
             cacheRead: 0, cacheCreation: 0
         )
+    }
+
+    /// What the rows of a Codex session add up to: the baseline the next
+    /// cumulative total is compared with.
+    private func storedCodexTotals(sessionId: String) -> (input: Int, output: Int) {
+        do {
+            return try dbQueue.read { db in
+                let row = try Row.fetchOne(db, sql: """
+                    SELECT COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output
+                    FROM token_events WHERE session_id = ? AND source = 'codex'
+                """, arguments: [sessionId])
+                return (input: row?["input"] ?? 0, output: row?["output"] ?? 0)
+            }
+        } catch {
+            print("[TokenLedger] storedCodexTotals failed: \(error)")
+            return (input: 0, output: 0)
+        }
     }
 
     // MARK: - Claude Code (transcript parsing)
@@ -185,6 +207,12 @@ final class TokenLedger {
         for line in completeText.components(separatedBy: "\n") where !line.isEmpty {
             guard let turn = ClaudeTranscriptMapper.assistantTurn(from: line), turn.hasTokens else {
                 continue
+            }
+            if let messageId = turn.messageId {
+                var recent = countedMessageIds[sessionId] ?? []
+                guard !recent.contains(messageId) else { continue }
+                recent.append(messageId)
+                countedMessageIds[sessionId] = Array(recent.suffix(16))
             }
             insert(
                 sessionId: sessionId,

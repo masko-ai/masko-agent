@@ -104,7 +104,8 @@ struct AppRuntimeAgentControl {
     /// One turn ends once. The real Stop hook and the transcript monitor's
     /// Stop (Claude Code) or two Stop events (OpenCode) can both report the
     /// same end, in either order; only the first gets the toast and the
-    /// celebration.
+    /// celebration. A new prompt starts a new turn, whose end always counts,
+    /// however soon it comes (invariant I33).
     @MainActor
     final class CompletedTurnFilter {
         static let window: TimeInterval = 15
@@ -112,8 +113,12 @@ struct AppRuntimeAgentControl {
         private var lastCompleted: [String: Date] = [:]
 
         func isRepeat(_ input: AgentLifecycleInput, now: Date = Date()) -> Bool {
-            guard input.kind == .completed else { return false }
             let key = "\(input.source)|\(input.sessionId)"
+            if input.kind == .started {
+                lastCompleted.removeValue(forKey: key)
+                return false
+            }
+            guard input.kind == .completed else { return false }
             lastCompleted = lastCompleted.filter { now.timeIntervalSince($0.value) < Self.window }
             if lastCompleted[key] != nil { return true }
             lastCompleted[key] = now

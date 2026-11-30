@@ -74,10 +74,15 @@ final class InteractionResolutionChannel {
             }
     }
 
+    /// Releases a held native prompt and keeps its card while the agent's
+    /// own prompt shows. Only a transport that has something to release
+    /// gets that exemption from liveness: a terminal fallback card must
+    /// still leave when its transport is cancelled or expires (invariant I03).
     func releaseToNativePromptPreview(id: UUID) {
         guard let backend,
               let execution = backend.activeInteractionExecution(for: id),
-              execution.usesNativePromptHandoff else { return }
+              execution.usesNativePromptHandoff,
+              execution.transport is NativePromptReleasing else { return }
         backend.markActiveInteractionReleasePreviewActive(for: id)
         execution.releaseNativePromptIfSupported()
         backend.interactionMutationDidComplete()
@@ -107,6 +112,11 @@ final class InteractionResolutionChannel {
             backend: backend,
             execution: execution
         )
+        // The card is gone, so its held request must end too: a question the
+        // agent moved past would otherwise wait out its own timeout (Hermes
+        // 600 s) on a card nobody can see (invariant I01). After the removal,
+        // so a transport that reports its close at once finds no card.
+        execution.transport.cancel()
     }
 
     private func completeActiveInteraction(

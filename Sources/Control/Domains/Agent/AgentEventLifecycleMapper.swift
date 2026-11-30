@@ -47,7 +47,9 @@ enum AgentEventLifecycleMapper {
         from event: AgentEvent,
         policy: AgentLifecycleMappingPolicy
     ) -> AgentSessionEvent? {
+        // Connection Doctor's test hook never becomes a session.
         guard let sessionId = event.sessionId, !sessionId.isEmpty,
+              !sessionId.hasPrefix("doctor-test-"),
               let kind = sessionKind(for: event, policy: policy) else {
             return nil
         }

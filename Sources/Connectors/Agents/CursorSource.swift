@@ -55,7 +55,11 @@ final class CursorSource: LocalHookConnector {
             return "\(event.hookEventName)|\(sessionId)|\(stableId)"
         }
         switch event.eventType {
-        case .sessionStart, .userPromptSubmit, .preCompact, .stop, .sessionEnd:
+        case .userPromptSubmit:
+            // Two prompts sent in a row are two turns; only a repeat of the
+            // same prompt is dropped (invariant I32).
+            return "\(event.hookEventName)|\(sessionId)|\(event.cwd ?? "")|\(event.prompt ?? event.message ?? "")"
+        case .sessionStart, .preCompact, .stop, .sessionEnd:
             return "\(event.hookEventName)|\(sessionId)|\(event.cwd ?? "")"
         default:
             return nil

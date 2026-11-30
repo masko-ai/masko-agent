@@ -212,9 +212,7 @@ final class MascotPlayerRuntime {
         options: MascotOverlayInputOptions
     ) {
         guard !isTornDown else { return }
-        if let origin = options.origin {
-            lastOrigin = origin
-        }
+        lastOrigin = Self.playbackOrigin(current: lastOrigin, frameOrigin: options.origin, updates: updates)
         let lineUpdates = updates.map { update in
             MascotPlayerInputLine.Update(
                 name: update.name,
@@ -229,6 +227,23 @@ final class MascotPlayerRuntime {
             speed: payload?.motion?.speed,
             instant: MascotPlayerInputLine.isInstant(routingPolicy)
         )
+    }
+
+    /// The request the clips played from now on are attributed to: the
+    /// frame's own request; none after a frame that turns something on
+    /// without one (the mascot rests); unchanged after a frame that only
+    /// turns values off (a late clear of an older frame).
+    static func playbackOrigin(
+        current: MascotInputOrigin?,
+        frameOrigin: MascotInputOrigin?,
+        updates: [MascotOverlayInputUpdate]
+    ) -> MascotInputOrigin? {
+        if let frameOrigin { return frameOrigin }
+        let turnsSomethingOn = updates.contains { update in
+            if case .bool(false) = update.value { return false }
+            return true
+        }
+        return turnsSomethingOn ? nil : current
     }
 
     func handleClick() {

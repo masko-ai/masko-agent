@@ -108,10 +108,12 @@ enum KimiHookInstaller {
 
     static func installingManagedHooks(in text: String, managedCommand: String) throws -> String {
         var result = try removingManagedHooks(from: text, managedCommand: managedCommand)
-        if !result.isEmpty && !result.hasSuffix("\n") {
+        // `last` and `suffix` compare Characters, so "\r\n" counts as one
+        // line end, as in a file saved with Windows line endings.
+        if !result.isEmpty && result.last?.isNewline != true {
             result += "\n"
         }
-        if !result.isEmpty && !result.hasSuffix("\n\n") {
+        if !result.isEmpty && !(result.count >= 2 && result.suffix(2).allSatisfy(\.isNewline)) {
             result += "\n"
         }
         result += events.map { event in
@@ -175,7 +177,9 @@ enum KimiHookInstaller {
         var headers: [(name: String, start: String.Index)] = []
         var cursor = text.startIndex
         while cursor < text.endIndex {
-            let lineEnd = text[cursor...].firstIndex(of: "\n") ?? text.endIndex
+            // Any line end: "\r\n" is one Character and never equals "\n"
+            // (invariant I17).
+            let lineEnd = text[cursor...].firstIndex(where: \.isNewline) ?? text.endIndex
             let line = text[cursor..<lineEnd]
             let withoutComment = line.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespacesAndNewlines)

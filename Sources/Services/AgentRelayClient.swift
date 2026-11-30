@@ -25,6 +25,12 @@ final class AgentRelayClient {
     private var heartbeatTask: Task<Void, Never>?
     private var inboxTask: Task<Void, Never>?
     private(set) var pairedAgents = 0
+    private let replay = RelayReplayPump(
+        local: { path, body, timeout in await AgentRelayClient.local(path, body: body, timeout: timeout) },
+        answer: { id, answer in
+            _ = await AgentRelayClient.call("POST", "/api/agent/relay/messages/\(id)/answer", body: ["answer": answer])
+        }
+    )
 
     /// masko.ai, or in a debug build MASKO_AGENT_RELAY_URL (a local server).
     static var baseURL: String {
@@ -112,20 +118,7 @@ final class AgentRelayClient {
     }
 
     private func handle(_ message: [String: Any]) {
-        guard let id = message["id"] as? String, let kind = message["kind"] as? String,
-              let body = message["body"] as? [String: Any] else { return }
-        switch kind {
-        case "event":
-            Task { _ = await Self.local("/v1/hermes/events", body: body, timeout: 5) }
-        case "interaction":
-            // The local endpoint waits for the person's answer on the card.
-            Task {
-                let answer = await Self.local("/v1/hermes/interactions", body: body, timeout: 600) ?? ["status": "unavailable"]
-                _ = await Self.call("POST", "/api/agent/relay/messages/\(id)/answer", body: ["answer": answer])
-            }
-        default:
-            break
-        }
+        replay.enqueue(message)
     }
 
     // MARK: - HTTP
@@ -167,6 +160,76 @@ final class AgentRelayClient {
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+/// Replays relay inbox messages into this app's local Hermes endpoints.
+///
+/// - In inbox order, one after the other: an event starts once the message
+///   before it is done, so a Stop never lands before the tool result before
+///   it, and a question is posted only after the events the plugin flushed
+///   ahead of it (invariant I09). A question's answer can take minutes, so
+///   later messages only wait for the question to be posted.
+/// - Each message id at most once, so a redelivered question neither opens a
+///   second card nor answers the first one "unavailable" (invariant I10).
+///
+/// Performance: one task per message, a set of the last 512 ids.
+@MainActor
+final class RelayReplayPump {
+    typealias Local = @MainActor (_ path: String, _ body: [String: Any], _ timeout: TimeInterval) async -> [String: Any]?
+    typealias Answer = @MainActor (_ messageId: String, _ answer: [String: Any]) async -> Void
+
+    static let rememberedIds = 512
+
+    private let local: Local
+    private let answer: Answer
+    private var tail: Task<Void, Never>?
+    private var seenIds: Set<String> = []
+    private var seenOrder: [String] = []
+
+    init(local: @escaping Local, answer: @escaping Answer) {
+        self.local = local
+        self.answer = answer
+    }
+
+    /// Queues `message`; nil when it is not a replayable message or its id
+    /// was already replayed. The task ends once the message is replayed (a
+    /// question once it is posted).
+    @discardableResult
+    func enqueue(_ message: [String: Any]) -> Task<Void, Never>? {
+        guard let id = message["id"] as? String, let kind = message["kind"] as? String,
+              kind == "event" || kind == "interaction",
+              let body = message["body"] as? [String: Any],
+              remember(id) else { return nil }
+        let previous = tail
+        let local = local
+        let answer = answer
+        let task = Task { @MainActor in
+            await previous?.value
+            if kind == "event" {
+                _ = await local("/v1/hermes/events", body, 5)
+                return
+            }
+            // The local endpoint waits for the person's answer on the card.
+            await withCheckedContinuation { (posted: CheckedContinuation<Void, Never>) in
+                Task { @MainActor in
+                    posted.resume()
+                    let reply = await local("/v1/hermes/interactions", body, 600) ?? ["status": "unavailable"]
+                    await answer(id, reply)
+                }
+            }
+        }
+        tail = task
+        return task
+    }
+
+    private func remember(_ id: String) -> Bool {
+        guard seenIds.insert(id).inserted else { return false }
+        seenOrder.append(id)
+        if seenOrder.count > Self.rememberedIds {
+            seenIds.remove(seenOrder.removeFirst())
+        }
+        return true
     }
 }
 

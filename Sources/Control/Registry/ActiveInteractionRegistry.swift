@@ -25,8 +25,7 @@ struct ActiveInteraction {
 @MainActor
 final class ActiveInteractionRegistry {
     /// One record per live interaction. Interaction states and released
-    /// native prompt previews stay separate: a view can read an interaction
-    /// state before its record exists, and the preview set outlives nothing.
+    /// native prompt previews are kept only for ids that have a record.
     private var entries: [UUID: ActiveInteraction] = [:]
     private var interactionStates: [UUID: RequestInteractionState] = [:]
     private var releasedNativePromptPreviews: Set<UUID> = []
@@ -104,6 +103,13 @@ final class ActiveInteractionRegistry {
         if let id = preToolUseCache.removeValue(
             forKey: preToolUseKey(sessionId: sessionId, agentId: request.agentId, toolName: toolName, command: command)
         ) {
+            // The same pre wrote the tool-only key: it is spent too, or a
+            // later request of another command would take this call's id
+            // (invariant I04).
+            let fallbackKey = preToolUseKey(sessionId: sessionId, agentId: request.agentId, toolName: toolName, command: nil)
+            if preToolUseCache[fallbackKey] == id {
+                preToolUseCache.removeValue(forKey: fallbackKey)
+            }
             return id
         }
         return preToolUseCache.removeValue(
@@ -146,6 +152,7 @@ final class ActiveInteractionRegistry {
     }
 
     func markReleasePreviewActive(for id: UUID) {
+        guard entries[id] != nil else { return }
         releasedNativePromptPreviews.insert(id)
     }
 
@@ -182,11 +189,22 @@ final class ActiveInteractionRegistry {
         entries.values.contains { $0.request.sessionId == sessionId }
     }
 
+    /// The shared state of a live card. A view that reads it again after
+    /// the card left (a re-render during its exit animation) gets a throwaway
+    /// state, so nothing is kept for an id without an entry (invariant I28).
     func interactionState(for id: UUID) -> RequestInteractionState {
         if let state = interactionStates[id] { return state }
         let state = RequestInteractionState()
-        interactionStates[id] = state
+        if entries[id] != nil {
+            interactionStates[id] = state
+        }
         return state
+    }
+
+    /// Ids that hold an interaction state or a released preview, for the
+    /// invariant tests.
+    var runtimeStateIDsForTesting: Set<UUID> {
+        Set(interactionStates.keys).union(releasedNativePromptPreviews)
     }
 
     func pendingDisplay(for id: UUID, message: NotificationMessage) -> ActiveInteractionDisplay? {
@@ -201,10 +219,10 @@ final class ActiveInteractionRegistry {
         }
     }
 
-    /// Cancels every live transport and clears the registry. Returns the ids
-    /// of the interactions that were live.
-    func drainForShutdown() -> [UUID] {
-        let activeTransportIDs = Array(entries.keys)
+    /// Cancels every live transport and clears the registry. Returns the
+    /// interactions that were live.
+    func drainForShutdown() -> [ActiveInteraction] {
+        let drained = Array(entries.values)
         for entry in entries.values {
             entry.transport.cancel()
         }
@@ -215,7 +233,7 @@ final class ActiveInteractionRegistry {
         preToolUseCache.removeAll()
         resolvedToolUseTombstones.removeAll()
 
-        return activeTransportIDs
+        return drained
     }
 
     private func preToolUseKey(sessionId: String, agentId: String?, toolName: String, command: String?) -> String {

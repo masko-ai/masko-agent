@@ -89,13 +89,39 @@ APPROVAL_LABELS = {
 def _approval_transport(request):
     """Show a Hermes approval on Masko's card and return the person's choice.
     Only the choices Hermes allows are offered; no answer, no Masko, or an
-    answer that is not one of them is a denial."""
+    answer that is not one of them is a denial. Hermes gets exactly one
+    answer, before its own deadline, whatever fails here."""
+    try:
+        choice = _approval_choice(request)
+    except KeyboardInterrupt:
+        raise
+    except Exception:
+        choice = "deny"
+    return request.respond(choice)
+
+
+def _approval_budget(timeout_seconds: Any) -> float:
+    """How long the card may wait: inside Hermes's own deadline, with a
+    margin for the answer to travel back."""
+    try:
+        total = float(timeout_seconds or 60)
+    except (TypeError, ValueError):
+        total = 60.0
+    if total <= 0:
+        return 0.0
+    return max(0.0, total - min(2.0, total / 4))
+
+
+def _approval_choice(request) -> str:
     token = _token()
-    allowed = [c for c in getattr(request, "allowed_choices", ()) if c in APPROVAL_LABELS]
+    try:
+        allowed = [c for c in getattr(request, "allowed_choices", ()) or () if c in APPROVAL_LABELS]
+    except TypeError:
+        allowed = []
     if not token or not allowed:
-        return request.respond("deny")
+        return "deny"
     description = str(getattr(request, "description", "") or "").strip()
-    question = f"Hermes wants to run: {request.command}"
+    question = f"Hermes wants to run: {getattr(request, 'command', '')}"
     if description:
         question += f" ({description})"
     payload = {
@@ -106,13 +132,15 @@ def _approval_transport(request):
         "question": question[:600],
         "choices": [APPROVAL_LABELS[c] for c in allowed],
     }
-    timeout = max(5.0, float(getattr(request, "timeout_seconds", 60) or 60) - 2.0)
+    timeout = _approval_budget(getattr(request, "timeout_seconds", 60))
+    if timeout <= 0:
+        return "deny"
     response = _request_interaction(payload, token, timeout=timeout)
     answer = response.get("answer") if isinstance(response, dict) else None
     for choice in allowed:
         if isinstance(answer, str) and answer.strip() == APPROVAL_LABELS[choice]:
-            return request.respond(choice)
-    return request.respond("deny")
+            return choice
+    return "deny"
 
 
 def _make_handler(hook_name: str):
@@ -190,7 +218,13 @@ def _tool_execution_middleware(
             "choices": choices,
             **context_payload,
         }
-        response = _request_interaction(payload, token)
+        try:
+            response = _request_interaction(payload, token)
+        except KeyboardInterrupt:
+            raise
+        except Exception:
+            # Fail open: Hermes asks in its own UI instead (I23).
+            return None
         answer = response.get("answer") if isinstance(response, dict) else None
         return answer.strip() if isinstance(answer, str) and answer.strip() else None
 
@@ -264,7 +298,11 @@ def _request_interaction(body: Dict[str, Any], token: str, timeout: float | None
             timeout = 600.0
     # Events queued before this question must reach Masko first: a late
     # "turn started" would close the question's card as soon as it opens.
-    _flush_pending_events(3.0)
+    # The flush counts against the timeout, so the whole call never takes
+    # longer than `timeout` (invariant I24).
+    started = time.monotonic()
+    _flush_pending_events(min(3.0, timeout / 2))
+    timeout = max(0.1, timeout - (time.monotonic() - started))
     if _uses_relay(token):
         return _relay_interaction(body, timeout)
 
@@ -315,7 +353,8 @@ def _request_interaction(body: Dict[str, Any], token: str, timeout: float | None
                 and decoded.get("status") == "answered"
             ):
                 state["result"] = decoded
-        except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
+        except Exception:
+            # Fail open: any network or HTTP error is "no answer" (I23).
             pass
         finally:
             if connection is not None:
@@ -401,16 +440,31 @@ def _uses_relay(token: str) -> bool:
 
 
 # masko.ai refuses relay messages over 16 KB. The mascot only needs the
-# event's kind and short texts, so big raw fields are shortened first.
+# event's kind and short texts, so big raw fields are shortened first, then
+# the texts a card shows, then anything else but the ids.
 RELAY_MAX_BYTES = 15_000
-RELAY_SHRINK_ORDER = ("payload", "tool_response", "tool_input", "message")
+RELAY_SHRINK_ORDER = (
+    "payload", "tool_response", "tool_input", "message",
+    "task_subject", "session_title", "question", "choices",
+)
+RELAY_KEPT_FIELDS = frozenset({"event", "kind", "session_id", "tool_use_id", "request_id"})
 
 
 def _encoded(value: Any) -> bytes:
     return json.dumps(_json_safe(value), separators=(",", ":")).encode("utf-8")
 
 
+def _shortened(value: Any) -> Any:
+    if isinstance(value, str):
+        return value[:500] + "..." if len(value) > 500 else value
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return [_shortened(item) for item in value[:4]]
+    return None
+
+
 def _fit_relay(body: Dict[str, Any]) -> bytes:
+    """The relay message, at most RELAY_MAX_BYTES unless its ids alone are
+    bigger; event, kind, session, tool and request ids are never changed."""
     data = _encoded(body)
     if len(data) <= RELAY_MAX_BYTES:
         return data
@@ -419,8 +473,16 @@ def _fit_relay(body: Dict[str, Any]) -> bytes:
     for field in RELAY_SHRINK_ORDER:
         if field not in inner:
             continue
-        value = inner[field]
-        inner[field] = value[:500] + "..." if isinstance(value, str) else None
+        inner[field] = _shortened(inner[field])
+        data = _encoded(body)
+        if len(data) <= RELAY_MAX_BYTES:
+            return data
+    # Still too big: drop every other field, biggest first.
+    for field in sorted(
+        (key for key in inner if key not in RELAY_KEPT_FIELDS and inner[key] is not None),
+        key=lambda key: -len(_encoded(inner[key])),
+    ):
+        inner[field] = None
         data = _encoded(body)
         if len(data) <= RELAY_MAX_BYTES:
             return data
@@ -440,9 +502,12 @@ def _relay_call(path: str, body: Dict[str, Any], timeout: float) -> Dict[str, An
     )
     try:
         decoded = json.loads(urllib.request.urlopen(request, timeout=timeout).read().decode("utf-8"))
-        return decoded.get("data") if isinstance(decoded, dict) else None
-    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+    except Exception:
+        # http.client.HTTPException (BadStatusLine, IncompleteRead) is neither
+        # an OSError nor a ValueError; nothing may escape into Hermes (I23).
         return None
+    data = decoded.get("data") if isinstance(decoded, dict) else None
+    return data if isinstance(data, dict) else None
 
 
 def _relay_interaction(body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
@@ -464,7 +529,7 @@ def _relay_interaction(body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
     now = time.monotonic()
     deadline = now + timeout
     activity_state = {"last_touch": now, "start": now}
-    request: Dict[str, Any] = {"body": body, "wait": 25000}
+    request: Dict[str, Any] = {"body": body, "wait": _relay_wait_ms(deadline)}
     reply: Dict[str, Any] | None = None
     try:
         while time.monotonic() < deadline:
@@ -472,27 +537,41 @@ def _relay_interaction(body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
             done = threading.Event()
 
             def _round(payload=request) -> None:
-                result["reply"] = _relay_call("/api/relay/interactions", payload, timeout=40)
-                done.set()
+                try:
+                    result["reply"] = _relay_call("/api/relay/interactions", payload, timeout=40)
+                finally:
+                    done.set()
 
             threading.Thread(target=_round, daemon=True).start()
-            while not done.wait(timeout=1.0):
+            # The round may hang past the deadline; the wait never does.
+            while not done.wait(timeout=max(0.01, min(1.0, deadline - time.monotonic()))):
+                if time.monotonic() >= deadline:
+                    break
                 if is_interrupted():
                     raise KeyboardInterrupt
                 if touch_activity_if_due is not None:
                     touch_activity_if_due(activity_state, "waiting for Masko answer")
             reply = result.get("reply")
-            if not reply or reply.get("status") != "pending":
+            if not isinstance(reply, dict) or reply.get("status") != "pending":
                 break
-            wait_ms = int(max(1.0, min(25.0, deadline - time.monotonic())) * 1000)
-            request = {"id": reply.get("id"), "wait": wait_ms}
+            request = {"id": reply.get("id"), "wait": _relay_wait_ms(deadline)}
     except KeyboardInterrupt:
-        _cancel_on_mac(body)
+        _cancel_on_mac_later(body)
         raise
-    if reply and reply.get("status") == "answered" and isinstance(reply.get("answer"), dict):
+    if isinstance(reply, dict) and reply.get("status") == "answered" and isinstance(reply.get("answer"), dict):
         return reply["answer"]
-    _cancel_on_mac(body)
+    _cancel_on_mac_later(body)
     return {}
+
+
+def _relay_wait_ms(deadline: float) -> int:
+    """How long masko.ai may hold one round: at most 25 s, never past the deadline."""
+    return int(max(0.1, min(25.0, deadline - time.monotonic())) * 1000)
+
+
+def _cancel_on_mac_later(body: Dict[str, Any]) -> None:
+    """Closes the card off the caller's thread, so the caller's deadline holds."""
+    threading.Thread(target=_cancel_on_mac, args=(body,), daemon=True).start()
 
 
 def _flush_pending_events(limit: float) -> None:
@@ -552,6 +631,9 @@ def _worker() -> None:
         body, token = _PENDING.get()
         try:
             _post(body, token)
+        except Exception:
+            # The one worker must never die: later events would be dropped (I23).
+            pass
         finally:
             _PENDING.task_done()
 
@@ -576,7 +658,7 @@ def _post(body: Dict[str, Any], token: str) -> None:
             },
         )
         urllib.request.urlopen(request, timeout=0.4).read()
-    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+    except Exception:
         return
 
 

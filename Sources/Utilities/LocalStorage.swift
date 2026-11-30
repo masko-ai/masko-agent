@@ -68,12 +68,22 @@ enum LocalStorage {
     }
 
     static func migrateRootJSONFilesToUserFolderIfNeeded(userId: String) {
-        let dest = userScopedDir(for: userId)
+        let moved = migrateJSONFiles(from: appSupportDir, to: userScopedDir(for: userId))
+        if moved > 0 {
+            print("[LocalStorage] migrated \(moved) JSON file(s) to \(userId)/ subfolder")
+        }
+    }
+
+    /// Moves the account's JSON files from `root` into `dest` and drops the
+    /// root copies; a file already in `dest` is kept. The database files
+    /// stay where they are. Returns how many files moved.
+    @discardableResult
+    static func migrateJSONFiles(from root: URL, to dest: URL) -> Int {
         let fm = FileManager.default
         var moved = 0
 
         for name in jsonUserScopedFilenames {
-            let src = appSupportDir.appendingPathComponent(name)
+            let src = root.appendingPathComponent(name)
             let dst = dest.appendingPathComponent(name)
             guard fm.fileExists(atPath: src.path),
                   !fm.fileExists(atPath: dst.path) else { continue }
@@ -85,17 +95,14 @@ enum LocalStorage {
             }
         }
 
-        cleanupRootUserScopedFiles(named: jsonUserScopedFilenames)
-
-        if moved > 0 {
-            print("[LocalStorage] migrated \(moved) JSON file(s) to \(userId)/ subfolder")
-        }
+        cleanupRootUserScopedFiles(named: jsonUserScopedFilenames, in: root)
+        return moved
     }
 
-    private static func cleanupRootUserScopedFiles(named filenames: [String]) {
+    private static func cleanupRootUserScopedFiles(named filenames: [String], in root: URL) {
         let fm = FileManager.default
         for name in filenames {
-            let src = appSupportDir.appendingPathComponent(name)
+            let src = root.appendingPathComponent(name)
             guard fm.fileExists(atPath: src.path) else { continue }
             do {
                 try fm.removeItem(at: src)
@@ -147,7 +154,34 @@ enum LocalStorage {
             return try JSONDecoder().decode(type, from: data)
         } catch {
             print("[masko-agent] Failed to load \(filename): \(error)")
+            // The caller goes on as if the file were empty and its next save
+            // replaces it, so its bytes are kept beside it first (invariant
+            // I35). A newer build may have written values this one cannot read.
+            keepUnreadableCopy(of: url, data: data)
             return nil
         }
+    }
+
+    /// Copies a file that could not be decoded to
+    /// `<name>.unreadable-<content hash>`, once per distinct content.
+    static func keepUnreadableCopy(of url: URL, data: Data) {
+        let backup = unreadableCopyURL(for: url, data: data)
+        guard !FileManager.default.fileExists(atPath: backup.path) else { return }
+        do {
+            try data.write(to: backup, options: .atomic)
+            print("[masko-agent] Kept the unreadable \(url.lastPathComponent) as \(backup.lastPathComponent)")
+        } catch {
+            print("[masko-agent] Could not keep the unreadable \(url.lastPathComponent): \(error)")
+        }
+    }
+
+    static func unreadableCopyURL(for url: URL, data: Data) -> URL {
+        // FNV-1a: stable across launches, unlike Hasher.
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in data {
+            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
+        }
+        return url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.lastPathComponent).unreadable-\(String(hash, radix: 16))")
     }
 }

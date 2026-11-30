@@ -19,6 +19,10 @@ final class HookConnectionTransport: ResponseTransport, NativePromptReleasing {
 
     private let connection: NWConnection
     let capabilities: Set<ResponseCapability>
+    /// One reply per held hook. A native prompt is released when its card
+    /// shows, again on a focus and again on its answer or dismiss; only the
+    /// first goes on the wire (invariant I01).
+    private let reply = ReplyOnce()
 
     var isAlive: Bool {
         switch connection.state {
@@ -39,6 +43,7 @@ final class HookConnectionTransport: ResponseTransport, NativePromptReleasing {
             releaseToNativePrompt()
             return
         }
+        guard reply.resolve() else { return }
         let (status, body, exitHint) = decision.httpResponse
         HeldHTTPConnection(connection: connection).send(
             status: status,
@@ -66,6 +71,7 @@ final class HookConnectionTransport: ResponseTransport, NativePromptReleasing {
     /// Reply 200 with an empty body so the hook command writes nothing to stdout.
     /// This is used by integrations whose native client owns the final approval UI.
     func releaseToNativePrompt() {
+        guard reply.resolve() else { return }
         HeldHTTPConnection(connection: connection).sendEmpty200()
     }
 
@@ -90,7 +96,8 @@ final class HookConnectionTransport: ResponseTransport, NativePromptReleasing {
 
         // Encoding failure leaves the connection open, as before: the hook
         // then times out instead of reading a half answer.
-        guard let body = try? JSONSerialization.data(withJSONObject: responseObj) else { return }
+        guard let body = try? JSONSerialization.data(withJSONObject: responseObj),
+              reply.resolve() else { return }
         HeldHTTPConnection(connection: connection).send(body: body)
     }
 }

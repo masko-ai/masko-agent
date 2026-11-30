@@ -83,7 +83,13 @@ struct OpenCodeEventRequest: Codable {
     }
 }
 
-final class OpenCodeQuestionTransport: SourceClosableTransport {
+/// An OpenCode held request: the plugin waits for one answer.
+protocol OpenCodeHeldTransport: SourceClosableTransport {
+    /// Runs `handler` once the request is over, answered or closed.
+    func onEnd(_ handler: @escaping () -> Void)
+}
+
+final class OpenCodeQuestionTransport: OpenCodeHeldTransport {
     let capabilities: Set<ResponseCapability> = [.textInput, .updatedInput]
 
     private let held: HeldHTTPConnection
@@ -93,12 +99,14 @@ final class OpenCodeQuestionTransport: SourceClosableTransport {
     init(connection: NWConnection, questions: [OpenCodeQuestion]) {
         self.held = HeldHTTPConnection(connection: connection)
         self.questions = questions
+        OpenCodeHeldReply.watch(held, reply: reply)
     }
 
     var isAlive: Bool { reply.isAlive }
 
+    /// A question has no allow or deny: either one closes it (invariant I01).
     func sendDecision(_ decision: PermissionDecision) {
-        if decision == .deny { cancel() }
+        cancel()
     }
 
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {
@@ -122,7 +130,11 @@ final class OpenCodeQuestionTransport: SourceClosableTransport {
     }
 
     func onRemoteClose(_ handler: @escaping () -> Void) {
-        OpenCodeHeldReply.watch(held, reply: reply, handler: handler)
+        reply.onRemoteClose(handler)
+    }
+
+    func onEnd(_ handler: @escaping () -> Void) {
+        reply.onEnd(handler)
     }
 
     static func answers(
@@ -130,11 +142,19 @@ final class OpenCodeQuestionTransport: SourceClosableTransport {
         rawAnswers: [String: String]
     ) -> [[String]] {
         questions.map { question in
-            guard let raw = rawAnswers[question.question]?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                !raw.isEmpty else { return [] }
-            guard question.multiple == true else { return [raw] }
+            guard let untrimmed = rawAnswers[question.question], !untrimmed.isEmpty else { return [] }
+            let raw = untrimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard question.multiple == true else { return raw.isEmpty ? [] : [raw] }
 
+            // The card joins the picked labels, sorted, with ", " (see
+            // RequestInteractionState.buildAnswers). Labels can hold commas,
+            // so the answer is read back as the labels it was built from
+            // (invariant I37); only typed text falls back to a comma split.
+            let labels = question.options.map(\.label)
+            for candidate in [untrimmed, raw] where !candidate.isEmpty {
+                if let picked = labelsJoined(as: candidate, from: labels) { return picked }
+            }
+            guard !raw.isEmpty else { return [] }
             let selections = raw.split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
@@ -142,12 +162,26 @@ final class OpenCodeQuestionTransport: SourceClosableTransport {
         }
     }
 
+    /// The labels whose sorted ", " join is `answer`: the fewest labels when
+    /// more than one set gives it, nil when none does. Up to 12 labels.
+    static func labelsJoined(as answer: String, from labels: [String]) -> [String]? {
+        let unique = Array(Set(labels)).sorted()
+        guard !unique.isEmpty, unique.count <= 12 else { return nil }
+        var best: [String]?
+        for mask in 1..<(1 << unique.count) {
+            let picked = unique.indices.filter { mask & (1 << $0) != 0 }.map { unique[$0] }
+            guard picked.count < (best?.count ?? .max), picked.joined(separator: ", ") == answer else { continue }
+            best = picked
+        }
+        return best
+    }
+
     private func sendJSON(_ object: [String: Any]) {
         OpenCodeHeldReply.send(object, held: held, reply: reply)
     }
 }
 
-final class OpenCodePermissionTransport: SourceClosableTransport {
+final class OpenCodePermissionTransport: OpenCodeHeldTransport {
     let capabilities: Set<ResponseCapability> = [.permissionResponse, .updatedPermissions]
 
     private let held: HeldHTTPConnection
@@ -155,6 +189,7 @@ final class OpenCodePermissionTransport: SourceClosableTransport {
 
     init(connection: NWConnection) {
         self.held = HeldHTTPConnection(connection: connection)
+        OpenCodeHeldReply.watch(held, reply: reply)
     }
 
     var isAlive: Bool { reply.isAlive }
@@ -180,7 +215,11 @@ final class OpenCodePermissionTransport: SourceClosableTransport {
     }
 
     func onRemoteClose(_ handler: @escaping () -> Void) {
-        OpenCodeHeldReply.watch(held, reply: reply, handler: handler)
+        reply.onRemoteClose(handler)
+    }
+
+    func onEnd(_ handler: @escaping () -> Void) {
+        reply.onEnd(handler)
     }
 
     private func send(reply answer: String) {
@@ -199,8 +238,9 @@ private enum OpenCodeHeldReply {
         held.sendJSON(object)
     }
 
-    static func watch(_ held: HeldHTTPConnection, reply: ReplyOnce, handler: @escaping () -> Void) {
-        guard reply.onRemoteClose(handler) else { return }
+    /// Watches the held request from the start, so every party that
+    /// registers later hears the plugin hang up.
+    static func watch(_ held: HeldHTTPConnection, reply: ReplyOnce) {
         held.monitorClose { [weak reply] in reply?.closeFromRemote(onMainQueue: true) }
     }
 }
@@ -214,7 +254,10 @@ final class OpenCodeSource: AgentEventConnector, InteractionConnector {
     var onInteraction: ((ConnectorInteraction) async -> Void)?
 
     private weak var localServer: LocalServer?
-    private var transports: [String: any SourceClosableTransport] = [:]
+    private var transports: [String: any OpenCodeHeldTransport] = [:]
+
+    /// The open request ids, for the invariant tests.
+    var openRequestIDsForTesting: Set<String> { Set(transports.keys) }
     private var sessionDirectories: [String: String] = [:]
     private var recentEventKeys: [String: Date] = [:]
 
@@ -257,7 +300,7 @@ final class OpenCodeSource: AgentEventConnector, InteractionConnector {
             return
         }
         let requestID = request.requestId
-        let transport: any SourceClosableTransport
+        let transport: any OpenCodeHeldTransport
         let interactionRequest: InteractionRequest
 
         switch request.kind {
@@ -319,7 +362,11 @@ final class OpenCodeSource: AgentEventConnector, InteractionConnector {
 
         transports[requestID]?.closeFromSource()
         transports[requestID] = transport
-        transport.onRemoteClose { [weak self] in self?.transports.removeValue(forKey: requestID) }
+        // The map holds only unanswered requests (invariant I27).
+        transport.onEnd { [weak self, weak transport] in
+            guard let self, let transport, self.transports[requestID] === transport else { return }
+            self.transports.removeValue(forKey: requestID)
+        }
         guard let onInteraction else { transport.cancel(); return }
         Task { await onInteraction(ConnectorInteraction(
             sourceId: id,
@@ -332,7 +379,12 @@ final class OpenCodeSource: AgentEventConnector, InteractionConnector {
         // OpenCode ends a turn twice, `session.status` idle then `session.idle`:
         // both are one Stop, so the status does not tell them apart.
         let status = event.eventType == .stop ? "" : (event.status ?? "")
-        let key = [event.hookEventName, event.sessionId ?? "", event.toolUseId ?? "", status]
+        // Without a tool call id, what the event is about tells two events
+        // apart, so only true repeats are dropped (invariant I32).
+        let content = event.toolUseId?.isEmpty == false
+            ? ""
+            : [event.toolName ?? "", event.message ?? "", AgentEvent.stableDigest(event.toolInput)].joined(separator: "|")
+        let key = [event.hookEventName, event.sessionId ?? "", event.toolUseId ?? "", status, content]
             .joined(separator: "|")
         let now = Date()
         recentEventKeys = recentEventKeys.filter { now.timeIntervalSince($0.value) <= 1 }

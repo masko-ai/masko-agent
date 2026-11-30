@@ -183,10 +183,16 @@ final class SessionStore {
         // hook), so this is safe and self-correcting.
         for i in sessions.indices where sessions[i].phase == .running {
             sessions[i].phase = .idle
-            sessions[i].activeSubagentCount = 0
-            activeSubagentIds.removeValue(forKey: sessions[i].id)
             needsPersist = true
         }
+        // No subagent survives a restart either, whatever the phase: an idle
+        // session can still carry a count when its Stop came before the
+        // subagents' stops.
+        for i in sessions.indices where sessions[i].activeSubagentCount != 0 {
+            sessions[i].activeSubagentCount = 0
+            needsPersist = true
+        }
+        activeSubagentIds.removeAll()
         // Name the Claude app conversations restored without a title.
         for i in sessions.indices
         where sessions[i].status == .active && sessions[i].agentSource == .claudeCode && sessions[i].title == nil {
@@ -476,6 +482,12 @@ final class SessionStore {
                 }
                 sessions[index].phase = sessions[index].activeSubagentCount > 0 ? .running : .idle
             }
+            assert(
+                sessions[index].activeSubagentCount >= 0
+                    && (sessions[index].status == .active
+                        || (sessions[index].phase == .idle && sessions[index].activeSubagentCount == 0)),
+                "an ended session is idle with no subagent (invariant I06)"
+            )
             persistAfterEvent(before: before, after: sessions[index])
         } else {
             guard Self.createsSession(event.kind) else { return }

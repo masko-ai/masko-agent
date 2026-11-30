@@ -134,7 +134,7 @@ struct MascotMCPRegistrar: Sendable {
         case .claudeCode:
             return .claudeUserJSON(path: homeDirectory + "/.claude.json")
         case .codex:
-            return .mcpServersTOML(path: directory("CODEX_HOME", default: ".codex") + "/config.toml")
+            return .mcpServersTOML(path: HookInstaller.codexHome(environment: environment, home: homeDirectory) + "/config.toml")
         case .cursor:
             return .mcpServersJSON(path: homeDirectory + "/.cursor/mcp.json")
         case .kimiCode:
@@ -343,10 +343,15 @@ struct MascotMCPRegistrar: Sendable {
               let end = text.range(of: blockEnd, range: start.upperBound..<text.endIndex) else { return text }
         var upper = end.upperBound
         if upper < text.endIndex, text[upper] == "\n" { upper = text.index(after: upper) }
+        // Also the one blank line `appending` put before the block, and only
+        // that one: the person's own blank lines stay, so removing the block
+        // gives back the text it was appended to (invariant I19).
+        // A Character compare, so a "\r\n" line end before it counts too.
+        var lower = start.lowerBound
+        let before = text[..<lower]
+        if before.last == "\n", before.dropLast().last?.isNewline == true { lower = text.index(before: lower) }
         var result = text
-        result.removeSubrange(start.lowerBound..<upper)
-        // Drop the blank line `appending` put before the block.
-        while result.hasSuffix("\n\n") { result.removeLast() }
+        result.removeSubrange(lower..<upper)
         return result
     }
 
@@ -355,7 +360,8 @@ struct MascotMCPRegistrar: Sendable {
     static func appending(_ block: String, to text: String) -> String {
         var result = text
         if !result.isEmpty {
-            if !result.hasSuffix("\n") { result += "\n" }
+            // `last` is a Character, so "\r\n" counts as a line end.
+            if result.last?.isNewline != true { result += "\n" }
             result += "\n"
         }
         return result + block + "\n"
@@ -365,7 +371,8 @@ struct MascotMCPRegistrar: Sendable {
     /// `[mcp_servers]`) outside our block.
     static func tomlHasUnmanagedEntry(_ text: String) -> Bool {
         var inServersTable = false
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        // Any line end: "\r\n" is one Character and never equals "\n".
+        for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let line = rawLine
                 .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespaces)
@@ -391,15 +398,36 @@ struct MascotMCPRegistrar: Sendable {
         return false
     }
 
+    /// `key:` at the start of a line, quoted or not, with any spaces before
+    /// the colon (`mcp_servers :` is the same key), whatever the line ends.
     static func yamlHasTopLevelKey(_ key: String, in text: String) -> Bool {
-        text.split(separator: "\n").contains { line in
-            line.hasPrefix("\(key):") || line.hasPrefix("\"\(key)\":") || line.hasPrefix("'\(key)':")
+        text.split(whereSeparator: \.isNewline).contains { line in
+            for spelling in [key, "\"\(key)\"", "'\(key)'"] where line.hasPrefix(spelling) {
+                if line.dropFirst(spelling.count).drop(while: { $0 == " " || $0 == "\t" }).first == ":" {
+                    return true
+                }
+            }
+            return false
         }
     }
 
     /// A double-quoted string valid in both TOML and YAML.
     static func quoted(_ value: String) -> String {
-        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        var escaped = ""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\\": escaped += "\\\\"
+            case "\"": escaped += "\\\""
+            // Control characters and line separators cannot stand raw in a
+            // TOML basic string, and YAML would fold them.
+            case "\u{00}"..."\u{1F}", "\u{7F}", "\u{85}", "\u{2028}", "\u{2029}":
+                let hex = String(scalar.value, radix: 16, uppercase: true)
+                escaped += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+            default:
+                escaped.unicodeScalars.append(scalar)
+            }
+        }
+        return "\"" + escaped + "\""
     }
 
     // MARK: - Files

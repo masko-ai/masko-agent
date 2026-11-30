@@ -72,7 +72,11 @@ enum SafeProcessRunner {
 
         guard waitForExit(process, timeout: timeout) else {
             process.terminate()
-            _ = waitForExit(process, timeout: 0.2)
+            // A child that ignores SIGTERM would outlive the call.
+            if !waitForExit(process, timeout: 0.2) {
+                kill(process.processIdentifier, SIGKILL)
+                _ = waitForExit(process, timeout: 0.2)
+            }
             throw Failure.timedOut(executable: executablePath, timeout: timeout)
         }
 

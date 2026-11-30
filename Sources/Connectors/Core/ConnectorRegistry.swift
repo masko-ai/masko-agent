@@ -160,7 +160,11 @@ final class ConnectorRegistry {
                     interaction.transport.cancel()
                     return
                 }
-                for onInteraction in subscribers {
+                for (index, onInteraction) in subscribers.enumerated() {
+                    // A later subscriber never gets a request an earlier one
+                    // already answered: it would show a card nobody can
+                    // answer (invariant I29).
+                    guard index == 0 || interaction.transport.isAlive else { break }
                     await onInteraction(interaction)
                 }
             }
@@ -251,7 +255,16 @@ final class ConnectorRegistry {
             #endif
             NSLog("[ConnectorRegistry] connector '\(connectorId)' failed to start for owner demand: \(error)")
         }
+        assertLeasesBalance()
         return lease
+    }
+
+    /// A running connector always has an owner (invariant I38).
+    private func assertLeasesBalance() {
+        assert(
+            activeConnectorIds.allSatisfy { !(leaseOwners[$0] ?? []).isEmpty },
+            "an active connector has no lease owner"
+        )
     }
 
     func release(_ lease: ConnectorLease) {
@@ -269,6 +282,7 @@ final class ConnectorRegistry {
         } else {
             leaseOwners[lease.connectorId] = owners
         }
+        assertLeasesBalance()
     }
 
     /// Retry only connectors that still have live app demand. This is an

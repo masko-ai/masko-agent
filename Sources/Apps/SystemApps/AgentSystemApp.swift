@@ -65,6 +65,10 @@ final class AgentSystemApp: MaskoAgentSystemApp {
         sessionBehavior.stop()
     }
 
+    func onMascotChanged(_ mascot: MascotRuntimeSnapshot) {
+        sessionBehavior.mascotDidChange()
+    }
+
     func onConnectorEvent(_ event: AgentEvent, from connectorId: String, context: AppRuntimeContext) {
         handle(event: event, context: context)
     }
@@ -196,7 +200,8 @@ extension AgentAppSpec {
         permissions: PermissionRules(
             cacheOn: .preToolUse,
             dismissOnCacheWhileActive: true,
-            dismissAllOn: [.stop, .userPromptSubmit],
+            // A session that ended leaves no card behind (invariant I08).
+            dismissAllOn: [.stop, .userPromptSubmit, .sessionEnd],
             dismissByToolUseOn: toolResultEvents
         ),
         recordsTokens: { $0.notificationType == "codex_token_count" || $0.eventType == .stop },
@@ -233,7 +238,7 @@ extension AgentAppSpec {
         permissions: PermissionRules(
             cacheOn: .preToolUse,
             dismissOnCacheWhileActive: true,
-            dismissAllOn: [.stop, .stopFailure, .userPromptSubmit],
+            dismissAllOn: [.stop, .stopFailure, .userPromptSubmit, .sessionEnd],
             dismissByToolUseOn: toolResultEvents
         ),
         recordsTokens: { $0.notificationType == "hermes_token_count" || $0.eventType == .stop },

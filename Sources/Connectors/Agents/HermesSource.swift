@@ -11,14 +11,18 @@ final class HermesQuestionTransport: ResponseTransport {
     init(connection: NWConnection, question: String) {
         self.held = HeldHTTPConnection(connection: connection)
         self.question = question
+        // Watched from the start, so every party that registers later hears
+        // the agent hang up.
+        held.monitorClose { [weak reply] in reply?.closeFromRemote(onMainQueue: true) }
     }
 
     var isAlive: Bool { reply.isAlive }
 
+    /// A question has no allow or deny: either one (Allow All on a mixed
+    /// stack of cards) closes it, so the plugin never waits on a card that
+    /// is gone (invariant I01).
     func sendDecision(_ decision: PermissionDecision) {
-        if decision == .deny {
-            cancel()
-        }
+        cancel()
     }
 
     func sendAllowWithUpdatedInput(_ updatedInput: [String: Any]) {
@@ -45,8 +49,13 @@ final class HermesQuestionTransport: ResponseTransport {
     }
 
     func onRemoteClose(_ handler: @escaping () -> Void) {
-        guard reply.onRemoteClose(handler) else { return }
-        held.monitorClose { [weak reply] in reply?.closeFromRemote(onMainQueue: true) }
+        reply.onRemoteClose(handler)
+    }
+
+    /// Runs `handler` once the question is over: answered, dismissed or
+    /// closed by the agent.
+    func onEnd(_ handler: @escaping () -> Void) {
+        reply.onEnd(handler)
     }
 
     static func answer(from updatedInput: [String: Any], question: String) -> String? {
@@ -80,6 +89,9 @@ final class HermesSource: AgentEventConnector, InteractionConnector {
     /// Questions Hermes asks in its own UI, keyed by Hermes's request id.
     private var nativeQuestionTransports: [String: TerminalFallbackTransport] = [:]
     private let dedupTTL: TimeInterval = 2
+
+    /// The open question ids, for the invariant tests.
+    var openQuestionIDsForTesting: Set<String> { Set(questionTransports.keys) }
 
     init(localServer: LocalServer? = nil) {
         self.localServer = localServer
@@ -138,8 +150,11 @@ final class HermesSource: AgentEventConnector, InteractionConnector {
         let transport = HermesQuestionTransport(connection: connection, question: question)
         questionTransports[key]?.closeFromSource()
         questionTransports[key] = transport
-        transport.onRemoteClose { [weak self] in
-            self?.questionTransports.removeValue(forKey: key)
+        // The map holds only unanswered questions (invariant I27). The end of
+        // a replaced question arrives later and must not drop its successor.
+        transport.onEnd { [weak self, weak transport] in
+            guard let self, let transport, self.questionTransports[key] === transport else { return }
+            self.questionTransports.removeValue(forKey: key)
         }
 
         let options = request.choices.map { choice in

@@ -60,6 +60,29 @@ final class AgentSessionBehaviorController {
         lastActivity = nil
     }
 
+    /// A new mascot dropped every action request and may play other tools,
+    /// so the detail actions are derived again from the same activity; the
+    /// held behaviors stay (invariant I15).
+    func mascotDidChange() {
+        guard let mascot, let lastActivity else { return }
+        mascot.transaction { transaction in
+            for activity in lastActivity {
+                let scope = MascotBehaviorScope.session(activity.sessionId)
+                transaction.clearBehavior(key: Self.detailKey, scope: scope)
+                if activity.phase == .running,
+                   let action = activity.detail.resolvedActionName(supports: mascot.supportsInput) {
+                    transaction.action(
+                        action,
+                        priority: Self.detailPriority,
+                        mode: .background,
+                        key: Self.detailKey,
+                        scope: scope
+                    )
+                }
+            }
+        }
+    }
+
     private func synchronize(_ activity: [AgentSessionActivity]) {
         let activity = activity.sorted { $0.sessionId < $1.sessionId }
         guard activity != lastActivity, let mascot else { return }

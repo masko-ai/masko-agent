@@ -263,8 +263,12 @@ final class AgentSessionReconciler {
         let now = dateProvider()
         let idsToEnd = Set(activeSessions.compactMap { session in
             // A source whose first session arrived during the check was not
-            // looked for: the next pass decides.
-            if checkedSources.contains(session.agentSource), !runningSources.contains(session.agentSource) {
+            // looked for: the next pass decides. A source without a policy
+            // has no process to look for, so only staleness ends it
+            // (invariant I07).
+            if checkedSources.contains(session.agentSource),
+               policiesBySource[session.agentSource] != nil,
+               !runningSources.contains(session.agentSource) {
                 return session.id
             }
             return shouldEnd(session, now: now) ? session.id : nil

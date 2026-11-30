@@ -424,7 +424,7 @@ final class AuthService {
                 return .validated
             }
 
-            if [401, 403, 409].contains(http.statusCode) {
+            if Self.rejectsStoredSession(status: http.statusCode) {
                 print("[AuthService] stored credential rejected (\(http.statusCode)) on launch, clearing stale session")
                 return clearLocalSession() ? .rejected : .offlineTrusted
             }
@@ -435,6 +435,14 @@ final class AuthService {
             print("[AuthService] launch session validation skipped (network): \(error)")
             return .offlineTrusted
         }
+    }
+
+    /// Whether the server's answer to the launch check means the stored
+    /// session is dead: only an explicit refusal clears it. Every other
+    /// answer (5xx, a redirect, a throttle) keeps the person signed in.
+    /// Pure.
+    nonisolated static func rejectsStoredSession(status: Int) -> Bool {
+        [401, 403, 409].contains(status)
     }
 
     func authenticatedDesktopContext() -> AuthenticatedDesktopContext? {

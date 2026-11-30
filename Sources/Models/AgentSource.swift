@@ -49,29 +49,24 @@ enum AgentSource: String, Codable, CaseIterable, Identifiable {
         self = source
     }
 
-    /// Parse from the raw `source` string on a hook event.
+    /// Parse from the raw `source` string on a hook event, with the same
+    /// table as ``AgentEvent/assistantClientKind`` (invariant I30). A missing
+    /// source is `.unknown` here: only a live hook without one is read as
+    /// Claude Code (or Cursor by its hook name), which needs the event.
     init(rawSource: String?) {
-        guard let raw = rawSource?.lowercased() else {
+        guard let rawSource else {
             self = .unknown
             return
         }
-        switch raw {
-        case "claude_code", "claude-code", "claudecode":
-            self = .claudeCode
-        case "codex", "codex-cli", "codex-desktop":
-            self = .codex
-        case "kimi", "kimi-code", "kimi_code":
-            self = .kimiCode
-        case "grok", "grok-build", "grok_build":
-            self = .grokBuild
-        case "opencode", "open-code", "open_code":
-            self = .openCode
-        case "cursor", "cursor-cli", "cursor-desktop":
-            self = .cursor
-        case "hermes", "hermes-agent", "hermes-desktop", "nous-hermes":
-            self = .hermes
-        default:
-            self = .unknown
+        switch AgentEvent.assistantClientKind(forSource: rawSource) {
+        case .claude: self = .claudeCode
+        case .codex, .codexCLI, .codexDesktop: self = .codex
+        case .kimiCode: self = .kimiCode
+        case .grokBuild: self = .grokBuild
+        case .openCode: self = .openCode
+        case .cursor: self = .cursor
+        case .hermes: self = .hermes
+        case .unknown: self = .unknown
         }
     }
 }

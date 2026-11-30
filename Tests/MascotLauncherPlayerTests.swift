@@ -121,7 +121,7 @@ final class MascotLauncherPlayerTests: XCTestCase {
 
     // MARK: - Fixture
 
-    private final class Fixture {
+    final class Fixture {
         let launcher: MascotLauncher
         let surface: PlayerLaunchSurface
         let builder: PlayerBuilderSpy
@@ -140,7 +140,7 @@ final class MascotLauncherPlayerTests: XCTestCase {
         @MainActor func clearEvents() { log.values = [] }
     }
 
-    private func makeFixture(missingMedia: Bool = true, isEnabled: Bool = true) -> Fixture {
+    func makeFixture(missingMedia: Bool = true, isEnabled: Bool = true) -> Fixture {
         let log = EventLog()
         let cache = VideoCache(
             cacheDir: FileManager.default.temporaryDirectory.appendingPathComponent("launch-\(UUID().uuidString)"),
@@ -207,7 +207,7 @@ final class MascotLauncherPlayerTests: XCTestCase {
 
     /// The release id rides in `version`, so the resolver can tell releases
     /// apart.
-    private func config(release: String, duration: Double = 2) throws -> MaskoAnimationConfig {
+    func config(release: String, duration: Double = 2) throws -> MaskoAnimationConfig {
         struct Envelope: Decodable { let runtimeGraph: MascotRuntimeGraph }
         let graph = try JSONDecoder().decode(
             Envelope.self,
@@ -280,12 +280,12 @@ final class MascotLauncherPlayerTests: XCTestCase {
 }
 
 @MainActor
-private final class EventLog {
+final class EventLog {
     var values: [String] = []
 }
 
 @MainActor
-private final class PlayerLaunchSurface: MascotLaunchSurface {
+final class PlayerLaunchSurface: MascotLaunchSurface {
     private let log: EventLog
     let controlContext: OverlayControlContext
     var current: MascotPlayerRuntime?
@@ -324,7 +324,7 @@ private final class PlayerLaunchSurface: MascotLaunchSurface {
 }
 
 @MainActor
-private final class PlayerBuilderSpy: MascotPanelBuilding {
+final class PlayerBuilderSpy: MascotPanelBuilding {
     private let log: EventLog
     private let keep: ([OverlayPanel]) -> Void
     private(set) var lastPlayer: FakeMascotPlayer?

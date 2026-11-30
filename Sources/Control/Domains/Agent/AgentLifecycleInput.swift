@@ -2,6 +2,8 @@ import Foundation
 
 struct AgentLifecycleInput: Equatable {
     enum Kind: Equatable {
+        /// A new turn began (the person sent a prompt).
+        case started
         case completed
         case interrupted
         case failed
@@ -108,7 +110,7 @@ enum AgentLifecycleResolver {
                 ttl: 8,
                 routingPolicy: MascotRoutingPolicy(delivery: .reflex, entry: .startTargetLoop)
             )]
-        case .interrupted, .other:
+        case .started, .interrupted, .other:
             return []
         }
     }

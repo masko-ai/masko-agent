@@ -618,13 +618,26 @@ final class MascotInputArbiter {
         }
         requestedInputsById[request.id] = request
         scheduleExpiry(for: request, now: now)
+        assert(
+            Set(expiryTasksById.keys).isSubset(of: requestedInputsById.keys),
+            "every expiry timer belongs to a stored request (invariant I11)"
+        )
+    }
+
+    /// The requests with a pending expiry timer, for invariant checks.
+    var pendingExpiryIds: Set<String> {
+        Set(expiryTasksById.keys)
     }
 
     private func resolveRequestedInputs(now: Date) -> MascotResolvedInputFrame {
+        // Ranking keeps the first of equal requests, so they go in id order:
+        // the dictionary's order changes with arrival and would let a tie
+        // flip the winner.
         let active = requestedInputsById.values
             .filter { request in
                 !hasExpired(request, now: now)
             }
+            .sorted { $0.id < $1.id }
 
         // Ranking picks the winning app; its active requests are delivered
         // with it unless the winner is a foreground request. Everything else
@@ -656,7 +669,21 @@ final class MascotInputArbiter {
         cancelExpiry(id: requestedInput.id)
         guard let expiresAt = requestedInput.expiresAt else { return }
         let interval = expiresAt.timeIntervalSince(now)
-        guard interval > 0 else { return }
+        guard interval > 0 else {
+            // Already past its time and kept for its reaction: it still needs
+            // the timer that ends the hold, or it stays until some unrelated
+            // change (invariant I11).
+            if isHeldForReaction(requestedInput, now: now) {
+                let holdEnd = expiresAt.addingTimeInterval(Self.reactionHoldLimit)
+                expiryTasksById[requestedInput.id] = expiryScheduler(
+                    requestedInput.id,
+                    holdEnd.timeIntervalSince(now)
+                ) { [weak self] in
+                    self?.clear(id: requestedInput.id, now: holdEnd)
+                }
+            }
+            return
+        }
         expiryTasksById[requestedInput.id] = expiryScheduler(requestedInput.id, interval) { [weak self] in
             guard let self else { return }
             if let current = self.requestedInputsById[requestedInput.id],

@@ -59,7 +59,10 @@ enum LocalHTTPRequestFramer {
 
     static func frame(_ data: Data, limits: Limits = .standard) -> Result {
         guard let headerEnd = data.range(of: Data([13, 10, 13, 10])) else {
-            if data.count > limits.maxHeaderBytes {
+            // The terminator may already have started in the last 3 bytes, and
+            // the headers before it can still fit: refusing those bytes now
+            // would let the next chunk change the verdict (invariant I21).
+            if data.count > limits.maxHeaderBytes + 3 {
                 return .reject(status: "431 Request Header Fields Too Large", reason: "Headers too large")
             }
             return .needMore
@@ -128,6 +131,7 @@ enum LocalHTTPRequestFramer {
         guard available >= contentLength else { return .needMore }
 
         let body = Data(data[bodyStart..<(bodyStart + contentLength)])
+        assert(body.count == contentLength, "framer body must be exactly Content-Length bytes")
         return .complete(LocalHTTPRequest(
             method: method,
             path: String(parts[1]),

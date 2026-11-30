@@ -22,6 +22,8 @@ extension AgentLifecycleInput {
         guard let eventType = event.eventType else { return .other }
 
         switch eventType {
+        case .userPromptSubmit, .turnStarted:
+            return .started
         case .interrupt:
             return .interrupted
         case .stop where event.reason != "interrupted":

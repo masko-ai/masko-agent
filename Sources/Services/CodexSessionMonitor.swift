@@ -9,13 +9,11 @@ final class CodexSessionMonitor {
     }
 
     static var defaultSessionsRoot: URL {
-        let base: URL
-        if let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"], !codexHome.isEmpty {
-            base = URL(fileURLWithPath: codexHome)
-        } else {
-            base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        }
-        return base.appendingPathComponent("sessions")
+        sessionsRoot(codexHome: HookInstaller.codexHome)
+    }
+
+    static func sessionsRoot(codexHome: String) -> URL {
+        URL(fileURLWithPath: codexHome).appendingPathComponent("sessions")
     }
 
     private let rootURL: URL
