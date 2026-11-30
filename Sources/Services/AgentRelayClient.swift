@@ -7,9 +7,10 @@ import Foundation
 /// shows on the mascot exactly like a local Hermes; answers to its questions
 /// and approvals go back through masko.ai.
 ///
-/// Identity is the install token: no account. Performance: one heartbeat a
-/// minute; the inbox (one waiting request at a time) only while at least one
-/// remote agent is paired.
+/// Identity is the install token: no account. Performance: a heartbeat a
+/// minute and the inbox (one waiting request at a time) only while a remote
+/// agent is paired or a pairing code is out; otherwise one heartbeat at
+/// launch and one a day (`HeartbeatSchedule`).
 /// A remote agent paired with this Mac through masko.ai.
 struct RemoteAgentLink: Equatable {
     let id: String
@@ -19,12 +20,16 @@ struct RemoteAgentLink: Equatable {
 
 @MainActor
 final class AgentRelayClient {
-    static let heartbeatInterval: TimeInterval = 60
     static let inboxWait: TimeInterval = 25
 
     private var heartbeatTask: Task<Void, Never>?
+    /// The heartbeat loop's current wait; cancelled to ping right away.
+    private var heartbeatSleep: Task<Void, Never>?
     private var inboxTask: Task<Void, Never>?
     private(set) var pairedAgents = 0
+    /// When the last pairing code handed out expires.
+    private var pairingUntil: Date?
+    private var lastPing: HeartbeatSchedule.Ping?
     private let replay = RelayReplayPump(
         local: { path, body, timeout in await AgentRelayClient.local(path, body: body, timeout: timeout) },
         answer: { id, answer in
@@ -46,8 +51,22 @@ final class AgentRelayClient {
         guard heartbeatTask == nil else { return }
         heartbeatTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                await self?.heartbeat()
-                try? await Task.sleep(nanoseconds: UInt64(Self.heartbeatInterval * 1_000_000_000))
+                guard let self else { return }
+                let delay = HeartbeatSchedule.nextDelay(
+                    pairedAgents: pairedAgents, pairingUntil: pairingUntil, lastPing: lastPing, now: Date()
+                )
+                if delay <= 0 {
+                    await heartbeat()
+                    continue
+                }
+                // A code that expired unused stops the inbox until a pairing.
+                if !HeartbeatSchedule.isActive(pairedAgents: pairedAgents, pairingUntil: pairingUntil, now: Date()) {
+                    stopInbox()
+                }
+                let sleep = Task<Void, Never> { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+                heartbeatSleep = sleep
+                await sleep.value
+                heartbeatSleep = nil
             }
         }
     }
@@ -56,9 +75,14 @@ final class AgentRelayClient {
 
     private func heartbeat() async {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        guard let reply = await Self.call("POST", "/api/agent/heartbeat", body: ["app_version": version]) else { return }
-        pairedAgents = (reply["relay_links"] as? Int) ?? 0
-        if pairedAgents > 0 { startInbox() } else { stopInbox() }
+        let reply = await Self.call("POST", "/api/agent/heartbeat", body: ["app_version": version])
+        lastPing = HeartbeatSchedule.Ping(at: Date(), succeeded: reply != nil)
+        if let reply { pairedAgents = (reply["relay_links"] as? Int) ?? 0 }
+        if HeartbeatSchedule.isActive(pairedAgents: pairedAgents, pairingUntil: pairingUntil, now: Date()) {
+            startInbox()
+        } else {
+            stopInbox()
+        }
     }
 
     /// A code a remote agent exchanges for its relay key, good for 10 minutes.
@@ -90,9 +114,12 @@ final class AgentRelayClient {
     }
 
     /// Starts listening right away, without waiting for the next heartbeat,
-    /// once a code was handed out.
+    /// once a code was handed out, and checks in every minute while the code
+    /// is good so the pairing is noticed.
     func expectPairing() {
+        pairingUntil = Date().addingTimeInterval(HeartbeatSchedule.pairingWindow)
         startInbox()
+        heartbeatSleep?.cancel()
     }
 
     // MARK: - Inbox
@@ -160,6 +187,49 @@ final class AgentRelayClient {
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+/// When the next heartbeat to masko.ai is due.
+///
+/// - Every minute while a remote agent is paired, or while a pairing code
+///   handed out in the last 10 minutes may still be used.
+/// - Otherwise the heartbeat is the daily "app opened" ping: one at launch,
+///   then one a day.
+/// - A failed daily ping is tried again after `retryInterval`, not in a
+///   loop.
+enum HeartbeatSchedule {
+    struct Ping: Equatable {
+        let at: Date
+        let succeeded: Bool
+    }
+
+    static let pairedInterval: TimeInterval = 60
+    static let idleInterval: TimeInterval = 24 * 60 * 60
+    static let retryInterval: TimeInterval = 15 * 60
+    static let pairingWindow: TimeInterval = 10 * 60
+
+    static func isPairing(until: Date?, now: Date) -> Bool {
+        guard let until else { return false }
+        return now < until
+    }
+
+    /// A remote agent is paired or a pairing code may still be used: the
+    /// heartbeat runs every minute and the relay inbox listens.
+    static func isActive(pairedAgents: Int, pairingUntil: Date?, now: Date) -> Bool {
+        pairedAgents > 0 || isPairing(until: pairingUntil, now: now)
+    }
+
+    /// Seconds from `now` until the next heartbeat; 0 when it is due.
+    static func nextDelay(pairedAgents: Int, pairingUntil: Date?, lastPing: Ping?, now: Date) -> TimeInterval {
+        guard let lastPing else { return 0 }
+        let interval: TimeInterval
+        if isActive(pairedAgents: pairedAgents, pairingUntil: pairingUntil, now: now) {
+            interval = pairedInterval
+        } else {
+            interval = lastPing.succeeded ? idleInterval : retryInterval
+        }
+        return max(0, lastPing.at.addingTimeInterval(interval).timeIntervalSince(now))
     }
 }
 
