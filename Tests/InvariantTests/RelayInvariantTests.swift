@@ -6,7 +6,7 @@ import XCTest
 /// message id replays and is answered at most once), on the real
 /// RelayReplayPump with recording local calls.
 @MainActor
-final class RelayInvariantTests: XCTestCase {
+final class RelayInvariantTests: PropertySuite {
     /// Keeps what the pump asked of the local endpoints.
     private final class Recorder {
         var log: [String] = []

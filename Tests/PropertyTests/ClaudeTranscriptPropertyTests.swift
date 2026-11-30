@@ -7,7 +7,7 @@ import XCTest
 /// Claude transcript mapper and monitor, and the token ledger, checked on
 /// generated file contents, cuts and record sequences.
 @MainActor
-final class ClaudeTranscriptPropertyTests: XCTestCase {
+final class ClaudeTranscriptPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
 
     override func setUp() async throws {

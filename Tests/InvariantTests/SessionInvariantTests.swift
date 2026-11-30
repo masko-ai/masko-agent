@@ -5,7 +5,7 @@ import XCTest
 /// Invariants I06 (the session state machine) and I07 (the reconciler), on
 /// the real SessionStore, AgentEventLifecycleMapper and AgentSessionReconciler.
 @MainActor
-final class SessionInvariantTests: XCTestCase {
+final class SessionInvariantTests: PropertySuite {
     private var store: SessionStore!
 
     override func setUp() async throws {

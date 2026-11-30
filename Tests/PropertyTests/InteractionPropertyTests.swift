@@ -5,7 +5,7 @@ import XCTest
 /// Rules of permission and question cards: matching ids, dismissals and
 /// what a card shows, checked on generated bursts and interleavings.
 @MainActor
-final class InteractionPropertyTests: XCTestCase {
+final class InteractionPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
 

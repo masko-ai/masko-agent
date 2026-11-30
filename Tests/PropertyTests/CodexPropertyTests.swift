@@ -6,7 +6,7 @@ import XCTest
 /// paths of ``CodexSource`` and the session monitor, checked on generated
 /// records, event orders and file histories.
 @MainActor
-final class CodexPropertyTests: XCTestCase {
+final class CodexPropertyTests: PropertySuite {
     nonisolated private static let file = URL(fileURLWithPath: "/tmp/rollout-2026-01-01T00-00-00-0a0b0c0d-0000-4000-8000-000000000001.jsonl")
     nonisolated private static let fileSession = "0a0b0c0d-0000-4000-8000-000000000001"
 

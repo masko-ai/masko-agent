@@ -3,7 +3,7 @@ import XCTest
 @testable import masko
 
 /// Rules of hook installation, checked on generated settings files.
-final class HookInstallerPropertyTests: XCTestCase {
+final class HookInstallerPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
 
     override func setUp() {
@@ -12,7 +12,8 @@ final class HookInstallerPropertyTests: XCTestCase {
     }
 
     override func tearDown() {
-        sandbox.cleanup()
+        // Nil when the suite was skipped before setUp ran.
+        sandbox?.cleanup()
         super.tearDown()
     }
 

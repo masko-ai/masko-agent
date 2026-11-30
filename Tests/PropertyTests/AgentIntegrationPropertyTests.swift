@@ -7,7 +7,7 @@ import XCTest
 /// Cursor, Hermes) and of the helpers that run IDE command-line tools,
 /// checked on generated payloads and event streams.
 @MainActor
-final class AgentIntegrationPropertyTests: XCTestCase {
+final class AgentIntegrationPropertyTests: PropertySuite {
     private var store: SessionStore!
 
     override func setUp() async throws {

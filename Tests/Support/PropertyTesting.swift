@@ -8,9 +8,10 @@ import XCTest
 // so the suite never flakes. On failure the message names the case seed and
 // the input; replay that one case with
 //   PROPERTY_REPLAY=<case seed> swift test --filter <test name>
-// and widen a run with PROPERTY_RUNS=<count>. By default a property runs a
-// quarter of its requested count and exhaustive checks use a shorter bound;
-// SLOW_PROPERTIES=1 swift test runs them in full.
+// and widen a run with PROPERTY_RUNS=<count>. The property and invariant
+// suites (PropertySuite) start real servers, processes and long sequences,
+// so an everyday `swift test` skips them; `SLOW_PROPERTIES=1 swift test`
+// (what CI runs) runs everything at full size.
 
 /// SplitMix64: tiny, fast and good enough to spread test inputs.
 struct SplitMix64: RandomNumberGenerator {
@@ -253,5 +254,15 @@ func forAllAsync<T>(
             XCTFail(describeFailure(seed, input, error, name), file: file, line: line)
             return
         }
+    }
+}
+
+/// Base of the property and invariant suites: skipped unless
+/// `SLOW_PROPERTIES` is set, so an everyday `swift test` stays fast. CI sets
+/// it and runs them in full.
+class PropertySuite: XCTestCase {
+    override func setUpWithError() throws {
+        try XCTSkipUnless(PropertySeeds.slow, "property suite: run with SLOW_PROPERTIES=1")
+        try super.setUpWithError()
     }
 }

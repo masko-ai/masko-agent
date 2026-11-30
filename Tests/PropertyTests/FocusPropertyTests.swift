@@ -5,7 +5,7 @@ import XCTest
 /// Rules of jumping to an agent's terminal, checked on generated sessions
 /// and requests.
 @MainActor
-final class FocusPropertyTests: XCTestCase {
+final class FocusPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
     private var sessions: FakeSessionReader!

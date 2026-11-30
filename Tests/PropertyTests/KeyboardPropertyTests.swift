@@ -6,7 +6,7 @@ import XCTest
 /// Rules of the keyboard: which key reaches which card, stored shortcuts,
 /// the Accessibility gate and the surfaces that close by themselves.
 @MainActor
-final class KeyboardPropertyTests: XCTestCase {
+final class KeyboardPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
 

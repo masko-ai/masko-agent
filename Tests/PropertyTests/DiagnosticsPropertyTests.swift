@@ -5,7 +5,7 @@ import XCTest
 /// Rules of what leaves the Mac in analytics and debug reports, and of the
 /// diagnostics that help support: names, paths, hooks, probes and files.
 @MainActor
-final class DiagnosticsPropertyTests: XCTestCase {
+final class DiagnosticsPropertyTests: PropertySuite {
     private static func identity(_ g: inout Gen, prefix: String) -> MascotAnalyticsIdentity {
         MascotAnalyticsIdentity(name: "\(prefix)-\(g.identifier())", id: g.optional(0.7) { _ in UUID() }, listingId: g.optional(0.6) { g in "\(prefix)-l-\(g.identifier())" })
     }

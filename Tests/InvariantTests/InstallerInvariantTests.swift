@@ -5,7 +5,7 @@ import XCTest
 /// Invariants I16 to I19: what the hook installers and the MCP registrar
 /// do to files other tools share. Pure transforms are driven directly; file
 /// steps run in a temporary folder (never the real home).
-final class InstallerInvariantTests: XCTestCase {
+final class InstallerInvariantTests: PropertySuite {
     private var sandbox: TestSandbox!
 
     override func setUp() {
@@ -14,7 +14,8 @@ final class InstallerInvariantTests: XCTestCase {
     }
 
     override func tearDown() {
-        sandbox.cleanup()
+        // Nil when the suite was skipped before setUp ran.
+        sandbox?.cleanup()
         super.tearDown()
     }
 

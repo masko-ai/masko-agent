@@ -6,7 +6,7 @@ import XCTest
 /// Rules of permission cards and toasts: which events close which card, how
 /// a card ends, what survives a restart and where the bubble sits.
 @MainActor
-final class CardPropertyTests: XCTestCase {
+final class CardPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
 

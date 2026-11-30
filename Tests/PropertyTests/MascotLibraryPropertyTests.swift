@@ -5,7 +5,7 @@ import XCTest
 /// Rules of the mascot library: deliveries and their links, installs, the
 /// active mascot, downloads, the media cache and the links an agent gives.
 @MainActor
-final class MascotLibraryPropertyTests: XCTestCase {
+final class MascotLibraryPropertyTests: PropertySuite {
     override func setUp() async throws {
         Self.cleanLibrary()
     }

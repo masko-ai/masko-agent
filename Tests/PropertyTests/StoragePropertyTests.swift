@@ -7,7 +7,7 @@ import XCTest
 /// folder, rows saved before sign-in, test isolation, the session check
 /// and the install token.
 @MainActor
-final class StoragePropertyTests: XCTestCase {
+final class StoragePropertyTests: PropertySuite {
     // STORE-01 (masko-desktop root migration history): the move into the user's folder also moved the open database files.
     func testTheMigrationMovesOnlyJSONFilesAndNeverOverwrites() throws {
         let sandbox = TestSandbox()

@@ -13,4 +13,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Package.resolved is committed; build exactly the versions that ship.
-      - run: swift test --force-resolved-versions
+      # Also runs the property and invariant suites, at full size.
+      - run: SLOW_PROPERTIES=1 swift test --force-resolved-versions

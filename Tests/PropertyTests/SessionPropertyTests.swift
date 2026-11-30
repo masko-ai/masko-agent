@@ -6,7 +6,7 @@ import XCTest
 /// reconciler and the mascot requests that follow them, checked on
 /// generated event sequences.
 @MainActor
-final class SessionPropertyTests: XCTestCase {
+final class SessionPropertyTests: PropertySuite {
     private var store: SessionStore!
 
     override func setUp() async throws {

@@ -6,7 +6,7 @@ import XCTest
 /// Rules of silent updates, the stdio MCP bridge, the local MCP ask and the
 /// mailbox poll.
 @MainActor
-final class UpdateAndMCPPropertyTests: XCTestCase {
+final class UpdateAndMCPPropertyTests: PropertySuite {
     // UPDATE-01 (masko-desktop update history): an update restarted Masko while an agent waited, or reported its install twice.
     func testAReadyUpdateInstallsOnlyAtAnAllowedMomentAndReportsItOnce() {
         enum Step { case ready(version: Int, critical: Bool), moment(request: Bool, typing: Bool), tick, gone }

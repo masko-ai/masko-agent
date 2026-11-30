@@ -5,7 +5,7 @@ import XCTest
 /// Rules of the app runtime: starting, stopping and failing apps, shared
 /// connectors, the shared database and expiry on an injected clock.
 @MainActor
-final class RuntimePropertyTests: XCTestCase {
+final class RuntimePropertyTests: PropertySuite {
     private static let inputName = "system::battery"
     private static let connectorId = "prop-connector"
 

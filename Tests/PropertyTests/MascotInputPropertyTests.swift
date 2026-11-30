@@ -6,7 +6,7 @@ import XCTest
 /// Rules of the mascot input pipeline: arbitration, what reaches the canvas,
 /// what the player is sent, and how old canvases and deliveries are read.
 @MainActor
-final class MascotInputPropertyTests: XCTestCase {
+final class MascotInputPropertyTests: PropertySuite {
     private func drain() async {
         for _ in 0..<6 { await Task.yield() }
     }

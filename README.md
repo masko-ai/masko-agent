@@ -128,6 +128,10 @@ swift test
 scripts/run-local-app.sh
 ```
 
+`swift test` skips the property and invariant suites (`Tests/PropertyTests`,
+`Tests/InvariantTests`), which start real servers and processes.
+`SLOW_PROPERTIES=1 swift test` runs them too, at full size, as CI does.
+
 `scripts/run-local-app.sh` builds and launches the dev identity, "Masko Agent
 Dev" (`com.masko.agent.dev`, URL scheme `masko-agent-dev`). It talks to
 `http://localhost:3000` unless `MASKO_AGENT_BASE_URL` says otherwise.

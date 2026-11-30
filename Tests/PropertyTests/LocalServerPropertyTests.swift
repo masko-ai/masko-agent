@@ -7,7 +7,7 @@ import XCTest
 /// port file and the token file, checked on generated requests and
 /// generated sequences of operations.
 @MainActor
-final class LocalServerPropertyTests: XCTestCase {
+final class LocalServerPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var servers: [LocalServer] = []
 

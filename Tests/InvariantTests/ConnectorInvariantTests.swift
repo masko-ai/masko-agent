@@ -8,7 +8,7 @@ import XCTest
 /// versus fallback dedupes and connector leases. Real code throughout; the
 /// only seam added is ClaudeCodeSource's clock.
 @MainActor
-final class ConnectorInvariantTests: XCTestCase {
+final class ConnectorInvariantTests: PropertySuite {
 
     private static func sequences<T>(of alphabet: [T], upTo length: Int) -> [[T]] {
         var all: [[T]] = [[]]

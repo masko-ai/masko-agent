@@ -5,7 +5,7 @@ import XCTest
 
 /// Rules of the built hook-sender, checked by running it on generated events
 /// against a capture server, in a temporary home folder.
-final class HookSenderPropertyTests: XCTestCase {
+final class HookSenderPropertyTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var home: URL { sandbox.directory }
     private var maskoFolder: URL { home.appendingPathComponent(".masko-agent", isDirectory: true) }
@@ -20,7 +20,8 @@ final class HookSenderPropertyTests: XCTestCase {
     }
 
     override func tearDown() {
-        sandbox.cleanup()
+        // Nil when the suite was skipped before setUp ran.
+        sandbox?.cleanup()
         super.tearDown()
     }
 

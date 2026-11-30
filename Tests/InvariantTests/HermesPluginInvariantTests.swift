@@ -4,7 +4,7 @@ import XCTest
 /// Invariants I23 to I25 live in the bundled Hermes plugin (Python). Their
 /// checks are Python unittests on the real module with its network calls
 /// replaced (Python/test_hermes_plugin_invariants.py); this runs them.
-final class HermesPluginInvariantTests: XCTestCase {
+final class HermesPluginInvariantTests: PropertySuite {
     func testI23_I24_I25_HermesPluginInvariants() throws {
         let script = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

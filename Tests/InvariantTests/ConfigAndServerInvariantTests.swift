@@ -6,7 +6,7 @@ import XCTest
 /// Invariants I20 to I22: what the Hermes installer does to config.yaml,
 /// who the loopback server answers, and the token file local clients read.
 @MainActor
-final class ConfigAndServerInvariantTests: XCTestCase {
+final class ConfigAndServerInvariantTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var server: LocalServer?
 

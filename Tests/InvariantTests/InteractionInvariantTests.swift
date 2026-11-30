@@ -7,7 +7,7 @@ import XCTest
 /// the real NotificationStore, its channels and the real transports.
 /// "PROVED up to N" means every sequence within the bound was run.
 @MainActor
-final class InteractionInvariantTests: XCTestCase {
+final class InteractionInvariantTests: PropertySuite {
     private var sandbox: TestSandbox!
     private var notifications: NotificationStore!
 

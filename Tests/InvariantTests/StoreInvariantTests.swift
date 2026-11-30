@@ -6,7 +6,7 @@ import XCTest
 /// per turn, token counting, stored JSON, the active mascot, and multi-select
 /// answers. Real stores on temporary storage.
 @MainActor
-final class StoreInvariantTests: XCTestCase {
+final class StoreInvariantTests: PropertySuite {
     private var sandbox: TestSandbox!
 
     override func setUp() async throws {

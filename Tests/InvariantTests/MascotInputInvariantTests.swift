@@ -9,7 +9,7 @@ import XCTest
 /// the real MascotInputArbiter, MascotInputChannel, MascotPlayerInputLine
 /// and AgentSessionBehaviorController.
 @MainActor
-final class MascotInputInvariantTests: XCTestCase {
+final class MascotInputInvariantTests: PropertySuite {
     private final class FrameRecorder: MascotResolvedInputSink {
         var frames: [MascotResolvedInputFrame] = []
         func publishResolvedInputs(_ frame: MascotResolvedInputFrame) { frames.append(frame) }

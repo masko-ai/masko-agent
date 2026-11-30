@@ -6,7 +6,7 @@ import XCTest
 /// Rules of the mascot window: where it starts, what is clickable, saved
 /// positions, resize, auto-hide, the overlay switch and the physics clock.
 @MainActor
-final class OverlayPropertyTests: XCTestCase {
+final class OverlayPropertyTests: PropertySuite {
     private func freshDefaults() -> (UserDefaults, String) {
         let name = "overlay-property-\(UUID().uuidString)"
         return (UserDefaults(suiteName: name)!, name)
