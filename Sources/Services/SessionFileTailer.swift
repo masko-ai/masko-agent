@@ -235,7 +235,7 @@ final class SessionFileTailer {
         var completeByteCount = 0
         var lineStart = data.startIndex
         var decodedLines: [String] = []
-        for index in data.indices where data[index] == 0x0A {
+        for index in Self.newlineIndices(in: data) {
             let lineBytes = data[lineStart..<index]
             let nextLineStart = data.index(after: index)
             guard !lineBytes.isEmpty else {
@@ -267,6 +267,25 @@ final class SessionFileTailer {
         tracked.verificationBytes = verificationBytes(fileURL, endingAt: tracked.offset)
         trackedFiles[path] = tracked
         for line in decodedLines { onLine?(line, fileURL) }
+    }
+
+    /// The indices of every newline byte in `data`, in order.
+    ///
+    /// Performance: memchr over the bytes. Agents append large transcript
+    /// lines (tool output), and a byte-by-byte loop over `Data` was most of
+    /// the tailer's CPU while an agent worked.
+    static func newlineIndices(in data: Data) -> [Data.Index] {
+        data.withUnsafeBytes { raw -> [Data.Index] in
+            guard let base = raw.baseAddress else { return [] }
+            var indices: [Data.Index] = []
+            var offset = 0
+            while offset < raw.count, let hit = memchr(base + offset, 0x0A, raw.count - offset) {
+                let position = base.distance(to: UnsafeRawPointer(hit))
+                indices.append(data.startIndex + position)
+                offset = position + 1
+            }
+            return indices
+        }
     }
 
     private func refreshIdentityIfReplaced(_ fileURL: URL) {

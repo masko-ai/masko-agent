@@ -183,6 +183,10 @@ final class LocalServer {
         }
     }
 
+    /// How often a deleted or overwritten port file is put back, overridable
+    /// by tests.
+    @ObservationIgnored var runtimePortFileCheckInterval: TimeInterval = 1
+
     /// Read limits, overridable by tests.
     @ObservationIgnored var framingLimits = LocalHTTPRequestFramer.Limits.standard
     /// A request must arrive in full within this time. Connections are not
@@ -608,11 +612,12 @@ final class LocalServer {
     private func startRuntimePortFileMaintenance() {
         writeRuntimePortFile()
         runtimePortFileTimer?.invalidate()
-        let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let interval = runtimePortFileCheckInterval
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             guard let self, self.isRunning else { return }
-            self.writeRuntimePortFile()
+            self.restoreRuntimePortFileIfNeeded()
         }
-        timer.tolerance = 0.25
+        timer.tolerance = interval / 4
         runtimePortFileTimer = timer
     }
 
@@ -622,6 +627,15 @@ final class LocalServer {
         if removeOwnedFile {
             Self.removeRuntimePortFileIfOwnedByCurrentProcess()
         }
+    }
+
+    /// Performance: two small reads per second and no write while the files
+    /// are right. They used to be replaced every second, all day (172,800
+    /// file replacements a day).
+    private func restoreRuntimePortFileIfNeeded() {
+        guard Self.runtimePortFileValue() != port
+            || Self.runtimePortFileOwnerValue() != Self.currentProcessIdentifier else { return }
+        writeRuntimePortFile()
     }
 
     private func writeRuntimePortFile() {

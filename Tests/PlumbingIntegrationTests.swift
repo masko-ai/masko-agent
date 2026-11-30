@@ -304,6 +304,9 @@ final class PlumbingIntegrationTests: XCTestCase {
     // MARK: - 5. Liveness timer removes dead transports
 
     func testLivenessTimerSilentRemovesDeadTransport() async throws {
+        // The app checks every second; a 50 ms timer keeps the test short.
+        notifications.stopTimers()
+        notifications = NotificationStore(storageDirectory: sandbox.directory, livenessInterval: 0.05)
         let transport = MockResponseTransport()
         guard notifications.controlInteractionChannel.add(
             event: EventFactory.makePermission(sessionId: "live-\(UUID().uuidString)"),
@@ -313,7 +316,7 @@ final class PlumbingIntegrationTests: XCTestCase {
         }
         XCTAssertEqual(notifications.pending.count, 1)
 
-        // Mark transport dead. Liveness timer fires every 1s and calls
+        // Mark transport dead. The liveness timer fires every interval and calls
         // silentRemove for any transport whose isAlive is false.
         transport.simulateRemoteClose()
 

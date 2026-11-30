@@ -180,7 +180,7 @@ final class LocalServerSecurityTests: XCTestCase {
 
         // Well past the read deadline the held connection is still open:
         // a read times out instead of seeing the server close it.
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await Task.sleep(nanoseconds: 350_000_000)
         XCTAssertNotNil(heldConnection)
         let stillOpen = await Task.detached { RawHTTP.isOpen(fd) }.value
         XCTAssertTrue(stillOpen)

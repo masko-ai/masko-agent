@@ -43,7 +43,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "hook-sender",
-            path: "Sources/HookSender"
+            path: "Sources/HookSender",
+            // SwiftPM links Foundation into every executable. hook-sender
+            // does not use it, and loading it was about half of what an
+            // agent event cost, so the linker drops libraries no symbol uses.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip_dylibs"])]
         ),
         // The local Masko MCP over stdio: agents run it, it forwards to the
         // app's POST /mcp. Its pure parts live in MCPBridgeCore so they are

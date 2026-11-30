@@ -8,8 +8,10 @@ enum ExtensionInstaller {
 
     private static let extensionId = "masko.masko-terminal-focus"
 
+    typealias VSCodeConfig = (bundleId: String, command: String, scheme: String, paths: [String], skipAutoInstall: Bool)
+
     /// VS Code-family IDEs: (bundleId, CLI command, URI scheme, common CLI paths, skipAutoInstall)
-    private static let vscodeConfigs: [(bundleId: String, command: String, scheme: String, paths: [String], skipAutoInstall: Bool)] = [
+    private static let vscodeConfigs: [VSCodeConfig] = [
         (
             "com.todesktop.230313mzl4w4u92",
             "cursor",
@@ -145,15 +147,16 @@ enum ExtensionInstaller {
     private static let statusProbeTimeout: TimeInterval = 8
 
     /// Returns per-IDE detection and installation status for all supported IDEs.
-    static func allIDEStatuses() -> [IDEStatus] {
+    /// `vscodeState` finds one VS Code-family IDE's state by running its
+    /// command-line tool; tests replace it to see which IDEs are probed.
+    static func allIDEStatuses(vscodeState: (VSCodeConfig) -> IDEStatus.State = vscodeState) -> [IDEStatus] {
         var statuses = vscodeConfigs.compactMap { ide -> IDEStatus? in
             // Honor skipAutoInstall on the read path. Probing the CLI of an
             // IDE marked skipAutoInstall (e.g. Antigravity) would shell out
             // `<cli> --list-extensions`, which crashes the host with SIGABRT
             // during module resolution.
             if ide.skipAutoInstall { return nil }
-            let cliPath = resolveCommand(ide)
-            let state = cliPath.map { extensionState(cliPath: $0) } ?? .notDetected
+            let state = vscodeState(ide)
             return IDEStatus(
                 name: ideName(for: ide.command),
                 command: ide.command,
@@ -314,10 +317,12 @@ enum ExtensionInstaller {
 
     // MARK: - Private
 
+    private static func vscodeState(_ ide: VSCodeConfig) -> IDEStatus.State {
+        resolveCommand(ide).map { extensionState(cliPath: $0) } ?? .notDetected
+    }
+
     /// Find the CLI binary — try `which` first, then fall back to known paths
-    private static func resolveCommand(
-        _ ide: (bundleId: String, command: String, scheme: String, paths: [String], skipAutoInstall: Bool)
-    ) -> String? {
+    private static func resolveCommand(_ ide: VSCodeConfig) -> String? {
         // Try which first (works when the user has the CLI in their PATH)
         if let path = whichCommand(ide.command) {
             return path

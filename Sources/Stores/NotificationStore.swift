@@ -111,18 +111,20 @@ final class NotificationStore {
 
     /// Test initializer - opens an isolated `masko.db` under `storageDirectory`.
     /// Equivalent to `init(database: AppDatabase(directory: storageDirectory))`.
-    convenience init(storageDirectory: URL) {
-        self.init(database: AppDatabase(directory: storageDirectory))
+    convenience init(storageDirectory: URL, livenessInterval: TimeInterval = 1.0) {
+        self.init(database: AppDatabase(directory: storageDirectory), livenessInterval: livenessInterval)
     }
 
     /// Designated initializer - takes any `AppDatabase` and binds its queue.
     /// Schema is owned by `AppDatabase`; this store never migrates on its own.
     ///
-    init(database: AppDatabase) {
+    /// `livenessInterval` is how often dead agent connections are looked
+    /// for: every second in the app, shorter in tests.
+    init(database: AppDatabase, livenessInterval: TimeInterval = 1.0) {
         self.repository = NotificationRepository(db: database.dbQueue)
         try? repository.reconcileOrphanedPending()
         reload()
-        startLivenessChecks()
+        startLivenessChecks(every: livenessInterval)
     }
 
     func rebind(database: AppDatabase) {
@@ -419,9 +421,9 @@ final class NotificationStore {
 
     // MARK: Liveness
 
-    private func startLivenessChecks() {
+    private func startLivenessChecks(every interval: TimeInterval) {
         livenessTimer?.invalidate()
-        livenessTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        livenessTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkLiveness() }
         }
     }

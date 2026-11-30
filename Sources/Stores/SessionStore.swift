@@ -125,7 +125,15 @@ struct AgentSession: Identifiable, Codable {
 
 @Observable
 final class SessionStore {
-    private(set) var sessions: [AgentSession] = []
+    private(set) var sessions: [AgentSession] = [] {
+        didSet { activeSessionsCache = nil }
+    }
+    /// `activeSessions` until `sessions` changes. Several observers read it
+    /// on every agent event, and each read filtered every saved session.
+    @ObservationIgnored private var activeSessionsCache: [AgentSession]?
+    /// The app of each terminal process seen, by pid with the process's
+    /// start time, so a reused pid is asked again.
+    @ObservationIgnored private var terminalBundleIds: [Int: (startTime: timeval, bundleId: String)] = [:]
     private static let filename = "sessions.json"
     /// Track active subagent IDs per session to prevent double-counting
     private var activeSubagentIds: [String: Set<String>] = [:]
@@ -143,6 +151,8 @@ final class SessionStore {
     }
 
     func reloadFromStorage(userId: String? = nil) {
+        pendingCounterSave?.cancel()
+        pendingCounterSave = nil
         sessions = LocalStorage.load([AgentSession].self, from: Self.filename, userId: userId) ?? []
         normalizeLoadedSessions()
         // Reload replaces the whole authoritative set, even when no stale
@@ -195,6 +205,8 @@ final class SessionStore {
 
     func clearInMemorySessions() {
         guard !sessions.isEmpty else { return }
+        pendingCounterSave?.cancel()
+        pendingCounterSave = nil
         sessions = []
         activeSubagentIds.removeAll()
         notifyPhasesChanged()
@@ -206,14 +218,68 @@ final class SessionStore {
 
     // MARK: - Persistence
 
+    /// Writes `sessions.json` now. For every change a relaunch must see:
+    /// a new session, a status, a phase, a title, a terminal.
     private func persist() {
+        pendingCounterSave?.cancel()
+        pendingCounterSave = nil
         LocalStorage.save(sessions, to: Self.filename)
+    }
+
+    /// Writes `sessions.json` within a few seconds, for an event that only
+    /// moved a session's counters (event count, last event time, last tool).
+    ///
+    /// Performance: a working agent sends several tool events per second
+    /// and each one used to encode and rewrite the whole file (about 100 KB,
+    /// 58% of the hook handler's main-thread time). Now at most one write
+    /// per `counterSaveDelay` for those.
+    private func persistSoon() {
+        guard pendingCounterSave == nil else { return }
+        let userId = LocalStorage.currentUserId
+        let save = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingCounterSave != nil else { return }
+            self.pendingCounterSave = nil
+            // The account changed meanwhile: these sessions are not its own.
+            guard LocalStorage.currentUserId == userId else { return }
+            LocalStorage.save(self.sessions, to: Self.filename)
+        }
+        pendingCounterSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.counterSaveDelay, execute: save)
+    }
+
+    /// Writes the counters still waiting. Called when Masko quits.
+    func savePendingChanges() {
+        guard pendingCounterSave != nil else { return }
+        persist()
+    }
+
+    private static let counterSaveDelay: TimeInterval = 5
+    @ObservationIgnored private var pendingCounterSave: DispatchWorkItem?
+
+    /// True when `before` and `after` would differ in `sessions.json` only
+    /// by their counters.
+    private static func differOnlyByCounters(_ before: AgentSession, _ after: AgentSession) -> Bool {
+        before.agentSource == after.agentSource
+            && before.startedAt == after.startedAt
+            && before.status == after.status
+            && before.phase == after.phase
+            && before.activeSubagentCount == after.activeSubagentCount
+            && before.terminalPid == after.terminalPid
+            && before.shellPid == after.shellPid
+            && before.transcriptPath == after.transcriptPath
+            && before.hostSessionId == after.hostSessionId
+            && before.title == after.title
     }
 
     // MARK: - Computed Properties
 
     var activeSessions: [AgentSession] {
-        sessions.filter { $0.status == .active }
+        // Read `sessions` first, so an observer of this value still observes it.
+        let all = sessions
+        if let activeSessionsCache { return activeSessionsCache }
+        let active = all.filter { $0.status == .active }
+        activeSessionsCache = active
+        return active
     }
 
     func activity(for source: AgentSource) -> [AgentSessionActivity] {
@@ -322,6 +388,7 @@ final class SessionStore {
         let sessionId = event.sessionId
 
         if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
+            let before = sessions[index]
             sessions[index].eventCount += 1
             sessions[index].lastEventAt = event.occurredAt
             if let toolName = event.toolName {
@@ -335,7 +402,7 @@ final class SessionStore {
             }
             if let pid = event.terminalPid {
                 sessions[index].terminalPid = pid
-                sessions[index].terminalBundleId = Self.resolveBundleId(pid: pid)
+                sessions[index].terminalBundleId = terminalBundleId(pid: pid)
             }
             if let pid = event.shellPid {
                 sessions[index].shellPid = pid
@@ -354,7 +421,7 @@ final class SessionStore {
                     sessions[index].activeSubagentCount = 0
                 } else {
                     // Truly stale event (e.g. idle/end) - count it but skip transitions.
-                    persist()
+                    persistAfterEvent(before: before, after: sessions[index])
                     return
                 }
             }
@@ -368,7 +435,7 @@ final class SessionStore {
                 sessions[index].phase = .idle
                 if let pid = event.terminalPid {
                     sessions[index].terminalPid = pid
-                    sessions[index].terminalBundleId = Self.resolveBundleId(pid: pid)
+                    sessions[index].terminalBundleId = terminalBundleId(pid: pid)
                 }
                 if let pid = event.shellPid {
                     sessions[index].shellPid = pid
@@ -409,6 +476,7 @@ final class SessionStore {
                 }
                 sessions[index].phase = sessions[index].activeSubagentCount > 0 ? .running : .idle
             }
+            persistAfterEvent(before: before, after: sessions[index])
         } else {
             guard Self.createsSession(event.kind) else { return }
 
@@ -426,7 +494,7 @@ final class SessionStore {
             )
             session.terminalPid = event.terminalPid
             if let pid = event.terminalPid {
-                session.terminalBundleId = Self.resolveBundleId(pid: pid)
+                session.terminalBundleId = terminalBundleId(pid: pid)
             }
             session.shellPid = event.shellPid
             session.transcriptPath = event.transcriptPath
@@ -434,12 +502,20 @@ final class SessionStore {
             refreshTitle(&session, event: event)
             session.activityDetail = event.activityDetail
             sessions.insert(session, at: 0)
+            persist()
         }
-        persist()
         // Notify on EVERY phase-mutating path (started/running/compacting/idle/
         // ended/reactivation/new-session), not just .ended, so phase-derived
         // consumers (stats pill and Agent Apps) refresh on time.
         notifyPhasesChanged()
+    }
+
+    private func persistAfterEvent(before: AgentSession, after: AgentSession) {
+        if Self.differOnlyByCounters(before, after) {
+            persistSoon()
+        } else {
+            persist()
+        }
     }
 
     private static func createsSession(_ kind: AgentSessionEvent.Kind) -> Bool {
@@ -475,7 +551,30 @@ final class SessionStore {
         phase(forNewSession: kind)
     }
 
-    private static func resolveBundleId(pid: Int) -> String? {
-        NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier
+    /// Performance: asking LaunchServices is a synchronous XPC call, and
+    /// it ran on the main thread for every agent event. A running process
+    /// keeps its app, so the answer is kept while the process lives.
+    private func terminalBundleId(pid: Int) -> String? {
+        let startTime = Self.startTime(ofProcess: pid)
+        if let startTime, let kept = terminalBundleIds[pid],
+           kept.startTime.tv_sec == startTime.tv_sec, kept.startTime.tv_usec == startTime.tv_usec {
+            return kept.bundleId
+        }
+        let bundleId = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier
+        if let startTime, let bundleId {
+            terminalBundleIds[pid] = (startTime, bundleId)
+        } else {
+            terminalBundleIds[pid] = nil
+        }
+        return bundleId
+    }
+
+    private static func startTime(ofProcess pid: Int) -> timeval? {
+        guard pid > 0, pid <= Int(Int32.max) else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var query = [CTL_KERN, KERN_PROC, KERN_PROC_PID, Int32(pid)]
+        guard sysctl(&query, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == Int32(pid) else { return nil }
+        return info.kp_proc.p_starttime
     }
 }

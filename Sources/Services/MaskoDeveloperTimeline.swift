@@ -251,6 +251,7 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
     private let originUptime: TimeInterval
     private var sequence = 0
     private var didPrune = false
+    private var dayFile: (day: Int, url: URL)?
 
     init(configuration: Configuration) {
         self.configuration = configuration
@@ -378,15 +379,25 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
         )
     }
 
+    /// Performance: one formatter for the process and one URL per day. A new
+    /// `DateFormatter` per row was most of the writer's CPU.
     private func fileURL(at date: Date) -> URL {
         if let fileURL = configuration.fileURL { return fileURL }
+        let day = Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
+        if let dayFile, dayFile.day == day { return dayFile.url }
+        let url = configuration.directory
+            .appendingPathComponent("timeline-\(Self.dayFormatter.string(from: date)).jsonl")
+        dayFile = (day, url)
+        return url
+    }
+
+    private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyyMMdd"
-        return configuration.directory
-            .appendingPathComponent("timeline-\(formatter.string(from: date)).jsonl")
-    }
+        return formatter
+    }()
 
     private static func sanitized(
         _ details: [String: MaskoTimelineValue]
@@ -409,15 +420,17 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
         }
     }
 
+    /// Built once: a new set per detail key was about 7% of the writer's time.
+    private static let sensitiveKeys: Set<String> = [
+        "authorization", "body", "clipboard", "cookie",
+        "input", "password", "prompt", "request_body", "response_body",
+        "secret", "shell_command", "text_input", "tool_input",
+        "tool_response", "url"
+    ]
+
     private static func isSensitive(_ key: String) -> Bool {
         let normalized = key.lowercased()
-        let exact: Set<String> = [
-            "authorization", "body", "clipboard", "cookie",
-            "input", "password", "prompt", "request_body", "response_body",
-            "secret", "shell_command", "text_input", "tool_input",
-            "tool_response", "url"
-        ]
-        return exact.contains(normalized)
+        return sensitiveKeys.contains(normalized)
             || normalized.contains("token")
             || normalized.contains("password")
             || normalized.contains("secret")
@@ -430,10 +443,14 @@ final class MaskoDeveloperTimeline: @unchecked Sendable {
     }
 
     private static func iso8601(_ date: Date) -> String {
+        iso8601Formatter.string(from: date)
+    }
+
+    private static let iso8601Formatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
-    }
+        return formatter
+    }()
 }
 
 private extension Dictionary where Key == String, Value == MaskoTimelineValue {

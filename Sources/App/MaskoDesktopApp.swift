@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PerfMonitor.shared.start()
         #endif
 
+        TerminationSignalCleanup.install()
+
         AnalyticsService.shared.start()
         CrashDiagnosticsService.shared.startCurrentRun(sessionId: AnalyticsService.shared.sessionId)
 
@@ -121,7 +123,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // runtime port file owned by this process so a relaunching app is not
         // disconnected by the previous process's termination callback.
         LocalServer.removeRuntimePortFileIfOwnedByCurrentProcess()
+        controller.appStore.sessionStore.savePendingChanges()
         MaskoDeveloperTimeline.shared.flush()
+    }
+}
+
+/// `kill`, `pkill` and a logout end the process with SIGTERM, without
+/// `applicationWillTerminate`. The port file then stayed behind, and every
+/// agent hook probed a Masko that was gone (481 ms per event). This removes
+/// the file first, then lets the signal end the process as it always did.
+enum TerminationSignalCleanup {
+    private static var sources: [DispatchSourceSignal] = []
+
+    static func install() {
+        guard sources.isEmpty else { return }
+        // Not the main queue: a hung main thread must stay killable.
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        for signalNumber in [SIGTERM, SIGINT] {
+            // A handler that does nothing, not SIG_IGN: an ignored signal
+            // stays ignored in every program Masko starts, a caught one is
+            // reset for them. The source below still sees each signal.
+            signal(signalNumber) { _ in }
+            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: queue)
+            source.setEventHandler {
+                LocalServer.removeRuntimePortFileIfOwnedByCurrentProcess()
+                signal(signalNumber, SIG_DFL)
+                kill(getpid(), signalNumber)
+            }
+            source.resume()
+            sources.append(source)
+        }
     }
 }
 

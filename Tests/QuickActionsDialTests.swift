@@ -133,9 +133,13 @@ final class QuickActionsDialTests: XCTestCase {
 
     func testAMacWithNoMascotStaysEmptyWhenKoCannotBeFetched() async {
         let overlayManager = OverlayManager()
+        // The failure an unreachable host gives, without waiting for the
+        // network (it took 0.7 s).
+        var service = DefaultMascotService(baseURL: "https://example.invalid")
+        service.fetchPublicRelease = { _, _ in .transport(URLError(.cannotFindHost)) }
         await appStore.installDefaultMascotIfNeeded(
             overlayManager: overlayManager,
-            service: DefaultMascotService(baseURL: "https://example.invalid")
+            service: service
         )
         XCTAssertTrue(appStore.mascotStore.mascots.isEmpty)
         XCTAssertNil(appStore.activeMascotId)

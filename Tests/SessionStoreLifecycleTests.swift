@@ -93,6 +93,40 @@ final class SessionStoreLifecycleTests: XCTestCase {
         XCTAssertNotNil(store.sessions.first(where: { $0.id == realSession.id }))
     }
 
+    /// A tool event only moves counters: it must not rewrite the whole file
+    /// at once, and the counters must still reach the file.
+    func testToolEventsSaveCountersLaterAndPhaseChangesAtOnce() throws {
+        let sessionId = "saves-\(UUID().uuidString)"
+        func saved() -> AgentSession? {
+            LocalStorage.load([AgentSession].self, from: "sessions.json")?.first { $0.id == sessionId }
+        }
+        store.recordSessionEvent(AgentSessionEvent(sessionId: sessionId, kind: .running, source: .claudeCode))
+        XCTAssertEqual(saved()?.eventCount, 1, "a new session is saved at once")
+
+        store.recordSessionEvent(AgentSessionEvent(
+            sessionId: sessionId,
+            kind: .running,
+            source: .claudeCode,
+            toolName: "Bash"
+        ))
+        XCTAssertEqual(store.sessions.first { $0.id == sessionId }?.eventCount, 2)
+        XCTAssertEqual(saved()?.eventCount, 1, "a counter-only event waits")
+
+        store.savePendingChanges()
+        XCTAssertEqual(saved()?.eventCount, 2)
+        XCTAssertEqual(saved()?.lastToolName, "Bash")
+
+        store.recordSessionEvent(AgentSessionEvent(
+            sessionId: sessionId,
+            kind: .running,
+            source: .claudeCode,
+            toolName: "Read"
+        ))
+        store.recordSessionEvent(AgentSessionEvent(sessionId: sessionId, kind: .idle, source: .claudeCode))
+        XCTAssertEqual(saved()?.phase, .idle, "a phase change is saved at once")
+        XCTAssertEqual(saved()?.eventCount, 4, "and carries the waiting counters")
+    }
+
     func testSessionRoundTripsThroughSessionsFile() throws {
         let session = AgentSession(
             id: "encoded-\(UUID().uuidString)",

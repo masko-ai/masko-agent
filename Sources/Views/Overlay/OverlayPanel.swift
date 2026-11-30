@@ -377,8 +377,10 @@ final class OverlayPanel: NSPanel {
         guard mousePassthroughTimer == nil else { return }
         // Performance: 30Hz main-run-loop timer, one rectangle lookup per tick,
         // no filesystem or network I/O, no persistent memory beyond one region.
+        // The timer fires on the main thread, so the tick runs in place: a
+        // Task per tick was 30 allocations and 30 extra main-queue hops a second.
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.updateMousePassthrough(for: NSEvent.mouseLocation)
             }
         }

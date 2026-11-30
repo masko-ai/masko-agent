@@ -20,8 +20,17 @@ final class ExtensionInstallerSkipAutoInstallTests: XCTestCase {
     /// Antigravity must never appear in `allIDEStatuses()`. The current
     /// `vscodeConfigs` table marks it `skipAutoInstall=true` precisely so
     /// the read path skips it.
+    ///
+    /// The probe is replaced so the test runs no IDE's command-line tool
+    /// (they took 1.3 s) and can check that Antigravity's is never probed.
     func testAllIDEStatusesExcludesAntigravity() {
-        let statuses = ExtensionInstaller.allIDEStatuses()
+        var probed: [String] = []
+        let statuses = ExtensionInstaller.allIDEStatuses { ide in
+            probed.append(ide.command)
+            return .notInstalled
+        }
+        XCTAssertFalse(probed.contains("antigravity"), "Antigravity's CLI must never be probed")
+        XCTAssertTrue(probed.contains("code"), "the other IDEs are still probed")
         XCTAssertFalse(
             statuses.contains(where: { $0.command == "antigravity" }),
             "allIDEStatuses() must not surface antigravity. Probing its CLI " +

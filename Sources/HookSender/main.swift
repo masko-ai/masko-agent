@@ -1,4 +1,5 @@
-import Foundation
+import Darwin
+import MachO
 
 // MARK: - Args
 
@@ -19,27 +20,135 @@ let sourceTag: String? = {
 
 // MARK: - Logging
 
-let logFile = NSHomeDirectory() + "/.masko-agent/hook-sender.log"
+/// `~/.masko-agent`: port file, port owner, API token, hooks, logs. Masko
+/// installs this binary in its `hooks` folder, so the folder is read from
+/// the binary's own path.
+///
+/// Performance: asking the system for the home directory is a round trip to
+/// another process, 3 to 8 ms in a process that just started. That was most
+/// of what an event cost once ps and curl were gone.
+let maskoDirectory: String = {
+    var capacity = UInt32(MAXPATHLEN)
+    var buffer = [CChar](repeating: 0, count: Int(capacity))
+    if _NSGetExecutablePath(&buffer, &capacity) == 0 {
+        let executable = String(cString: buffer)
+        let installed = "/.masko-agent/hooks/hook-sender"
+        if executable.hasPrefix("/"), executable.hasSuffix(installed) {
+            return String(executable.dropLast("/hooks/hook-sender".count))
+        }
+    }
+    return homeDirectory() + "/.masko-agent"
+}()
+
+/// The home folder as Foundation's NSHomeDirectory() finds it outside a
+/// sandbox: CFFIXED_USER_HOME, else the account's home.
+func homeDirectory() -> String {
+    if let fixed = environmentValue("CFFIXED_USER_HOME"), !fixed.isEmpty { return fixed }
+    if let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir { return String(cString: directory) }
+    return environmentValue("HOME") ?? "/"
+}
+
+/// A whole file, or nil when it cannot be read.
+func readFile(_ path: String) -> [UInt8]? {
+    let fd = open(path, O_RDONLY)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    return readToEnd(fd)
+}
+
+/// Everything readable from `fd` until its end, or nil on a read error.
+func readToEnd(_ fd: Int32) -> [UInt8]? {
+    var contents: [UInt8] = []
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    while true {
+        let count = read(fd, &buffer, buffer.count)
+        if count > 0 {
+            contents.append(contentsOf: buffer[0..<count])
+        } else if count == 0 {
+            return contents
+        } else if errno != EINTR {
+            return nil
+        }
+    }
+}
+
+/// A UTF-8 text file without its leading and trailing white space and
+/// newlines, as `String(contentsOfFile:encoding: .utf8)` and
+/// `trimmingCharacters(in: .whitespacesAndNewlines)` gave it.
+func readTrimmedTextFile(_ path: String) -> String? {
+    guard let bytes = readFile(path), let text = validUTF8String(bytes) else { return nil }
+    return trimmed(text, isTrimmed: isWhitespaceOrNewline)
+}
+
+func validUTF8String(_ bytes: [UInt8]) -> String? {
+    var iterator = bytes.makeIterator()
+    var decoder = UTF8()
+    while true {
+        switch decoder.decode(&iterator) {
+        case .scalarValue: continue
+        case .emptyInput: return String(decoding: bytes, as: UTF8.self)
+        case .error: return nil
+        }
+    }
+}
+
+/// CharacterSet.whitespacesAndNewlines: Unicode Z* plus U+0009 to U+000D and U+0085.
+func isWhitespaceOrNewline(_ scalar: Unicode.Scalar) -> Bool {
+    (0x09...0x0D).contains(scalar.value) || scalar.value == 0x85 || isWhitespace(scalar)
+        || scalar.properties.generalCategory == .lineSeparator
+        || scalar.properties.generalCategory == .paragraphSeparator
+}
+
+/// CharacterSet.whitespaces: Unicode Zs plus the tab.
+func isWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+    scalar == "\t" || scalar.properties.generalCategory == .spaceSeparator
+}
+
+func trimmed<S: StringProtocol>(_ text: S, isTrimmed: (Unicode.Scalar) -> Bool) -> String {
+    let scalars = text.unicodeScalars
+    guard let first = scalars.firstIndex(where: { !isTrimmed($0) }),
+          let last = scalars.lastIndex(where: { !isTrimmed($0) }) else { return "" }
+    var kept = String.UnicodeScalarView()
+    kept.append(contentsOf: scalars[first...last])
+    return String(kept)
+}
+
+/// One variable of the environment, without building the whole dictionary.
+func environmentValue(_ name: String) -> String? {
+    getenv(name).map { String(cString: $0) }
+}
+let logFile = maskoDirectory + "/hook-sender.log"
 let rotatedLogFile = logFile + ".1"
 let maxLogBytes: UInt64 = 2 * 1_024 * 1_024
+
+/// Performance: one open, one fstat and one append per line, no formatter.
+/// The agent waits for this process, so a line must cost microseconds.
+/// The time is written by hand: strftime loads the time zone files first,
+/// 0.7 ms on the first line.
 func log(_ msg: String) {
-    let ts = ISO8601DateFormatter().string(from: Date())
-    let line = "[\(ts)] \(msg)\n"
-    if let attributes = try? FileManager.default.attributesOfItem(atPath: logFile),
-       let size = attributes[.size] as? NSNumber,
-       size.uint64Value + UInt64(line.utf8.count) > maxLogBytes {
-        try? FileManager.default.removeItem(atPath: rotatedLogFile)
-        try? FileManager.default.moveItem(atPath: logFile, toPath: rotatedLogFile)
+    var now = time(nil)
+    var utc = tm()
+    gmtime_r(&now, &utc)
+    func twoDigits(_ value: Int32) -> String { value < 10 ? "0\(value)" : "\(value)" }
+    let stamp = "\(utc.tm_year + 1900)-\(twoDigits(utc.tm_mon + 1))-\(twoDigits(utc.tm_mday))"
+        + "T\(twoDigits(utc.tm_hour)):\(twoDigits(utc.tm_min)):\(twoDigits(utc.tm_sec))Z"
+    let line = Array("[\(stamp)] \(msg)\n".utf8)
+
+    var fd = open(logFile, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+    guard fd >= 0 else { return }
+    var info = stat()
+    if fstat(fd, &info) == 0 {
+        if UInt64(info.st_size) + UInt64(line.count) > maxLogBytes {
+            close(fd)
+            rename(logFile, rotatedLogFile)
+            fd = open(logFile, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+            guard fd >= 0 else { return }
+        } else if info.st_mode & 0o777 != 0o600 {
+            fchmod(fd, 0o600)
+        }
     }
-    if let fh = FileHandle(forWritingAtPath: logFile) {
-        fh.seekToEndOfFile()
-        fh.write(line.data(using: .utf8)!)
-        fh.closeFile()
-    } else {
-        FileManager.default.createFile(atPath: logFile, contents: line.data(using: .utf8))
-    }
-    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logFile)
-    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: rotatedLogFile)
+    _ = line.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+    close(fd)
 }
 
 // MARK: - Config
@@ -55,14 +164,13 @@ let port: UInt16? = readPortFromFile()
 /// (written by the app at every launch). Masko answers 401 without it, and
 /// the agent then falls back to its own prompt.
 let apiToken: String? = {
-    if let value = ProcessInfo.processInfo.environment["MASKO_AGENT_API_TOKEN"]?
-        .trimmingCharacters(in: .whitespacesAndNewlines),
+    if let raw = environmentValue("MASKO_AGENT_API_TOKEN"),
+       case let value = trimmed(raw, isTrimmed: isWhitespaceOrNewline),
        !value.isEmpty {
         return value
     }
-    let tokenFile = NSHomeDirectory() + "/.masko-agent/http-api-token"
-    guard let raw = try? String(contentsOfFile: tokenFile, encoding: .utf8) else { return nil }
-    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let tokenFile = maskoDirectory + "/http-api-token"
+    guard let value = readTrimmedTextFile(tokenFile) else { return nil }
     // A token is URL-safe base64. Anything else (a newline, a quote) would
     // break the header, so it is treated as missing.
     guard !value.isEmpty,
@@ -71,18 +179,9 @@ let apiToken: String? = {
     return value
 }()
 
-/// curl arguments carrying the token. The token goes in argv, never in a
-/// shell script's text; argv is only visible to this user and root, who can
-/// read the token file anyway.
-func authorizationArguments() -> [String] {
-    guard let apiToken else { return [] }
-    return ["-H", "Authorization: Bearer \(apiToken)"]
-}
-
 func readPortFromFile() -> UInt16? {
-    let portFile = NSHomeDirectory() + "/.masko-agent/port"
-    guard let contents = try? String(contentsOfFile: portFile, encoding: .utf8)
-        .trimmingCharacters(in: .whitespacesAndNewlines),
+    let portFile = maskoDirectory + "/port"
+    guard let contents = readTrimmedTextFile(portFile),
         let p = UInt16(contents),
         p > 0 else {
         return nil
@@ -90,30 +189,43 @@ func readPortFromFile() -> UInt16? {
     return p
 }
 
+/// True when the Masko that wrote the port file has stopped without
+/// removing it (it was killed or it crashed). Masko writes its process id in
+/// `port-owner` beside the port. An unreadable owner file says nothing.
+func portFileOwnerHasStopped() -> Bool {
+    guard let text = readTrimmedTextFile(maskoDirectory + "/port-owner"),
+          let owner = pid_t(text),
+          owner > 0 else {
+        return false
+    }
+    return kill(owner, 0) == -1 && errno == ESRCH
+}
+
 // MARK: - Read stdin
 
-let inputData = FileHandle.standardInput.readDataToEndOfFile()
+let inputData = readToEnd(STDIN_FILENO) ?? []
 guard !inputData.isEmpty else { exit(0) }
 
 // MARK: - Parse event name
 
-struct HookPayload: Decodable {
-    let eventName: String?
+/// The payload as a JSON object. Parsed once: the event name is read from it
+/// and the injected fields are added to it.
+let parsedPayload: HookJSON? = {
+    guard let value = HookJSON.parse(inputData), case .object = value else { return nil }
+    return value
+}()
 
-    private enum CodingKeys: String, CodingKey {
-        case snake = "hook_event_name"
-        case camel = "hookEventName"
+/// `hook_event_name`, else `hookEventName`. A name that is present but not
+/// a string makes the payload unreadable, as a typed decode would.
+func hookEventName(in object: HookJSON) -> String? {
+    for key in ["hook_event_name", "hookEventName"] {
+        guard let value = object[key], !value.isNull else { continue }
+        return value.stringValue
     }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        eventName = try container.decodeIfPresent(String.self, forKey: .snake)
-            ?? container.decodeIfPresent(String.self, forKey: .camel)
-    }
+    return nil
 }
 
-guard let payload = try? JSONDecoder().decode(HookPayload.self, from: inputData),
-      let eventName = payload.eventName else {
+guard let payloadObject = parsedPayload, let eventName = hookEventName(in: payloadObject) else {
     log("ERROR: failed to parse event name")
     exit(0)
 }
@@ -124,117 +236,194 @@ log("Event: \(eventName) | source: \(sourceTag ?? "-") | port: \(port.map(String
 // quits) or was deleted. Leave at once, before any process walk or health
 // probe: synchronous hooks (Codex, Cursor, Claude permission requests) wait
 // for this process, and the agent shows its own prompt when nothing answers.
-guard port != nil else {
+guard let listeningPort = port else {
     log("Skipped: \(eventName) Masko is not running")
     exit(0)
 }
 
-// MARK: - Synchronous HTTP POST (no URLSession, no RunLoop issues)
-
-func syncPost(url: String, body: Data, timeout: String) -> (statusCode: Int, body: Data?) {
-    let pipe = Pipe()
-    let errPipe = Pipe()
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    process.arguments = [
-        "-s", "-w", "\n%{http_code}",
-        "--noproxy", "*",
-        "-X", "POST",
-        "-H", "Content-Type: application/json",
-    ] + authorizationArguments() + [
-        "--data-binary", "@-",
-        "--connect-timeout", "1",
-        "--max-time", timeout,
-        url,
-    ]
-    process.standardInput = Pipe()
-    process.standardOutput = pipe
-    process.standardError = errPipe
-
-    do { try process.run() } catch {
-        log("ERROR: curl failed to start: \(error)")
-        return (0, nil)
-    }
-
-    // Write body to stdin
-    let stdinPipe = process.standardInput as! Pipe
-    stdinPipe.fileHandleForWriting.write(body)
-    stdinPipe.fileHandleForWriting.closeFile()
-
-    process.waitUntilExit()
-
-    let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
-
-    let statusCode = Int(lines.last ?? "") ?? 0
-    let responseBody = lines.dropLast().joined(separator: "\n")
-
-    return (statusCode, responseBody.data(using: .utf8))
+// Same answer when the port file was left behind by a Masko that is gone.
+guard !portFileOwnerHasStopped() else {
+    log("Skipped: \(eventName) Masko is not running (port file left behind)")
+    exit(0)
 }
 
-func backgroundPost(url: String, body: Data, timeout: String) -> Bool {
-    let bodyURL = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("masko-agent-hook-\(UUID().uuidString).json")
+// MARK: - Loopback HTTP on a plain socket
 
-    do {
-        try body.write(to: bodyURL, options: .atomic)
-    } catch {
-        log("ERROR: failed to stage background hook body: \(error)")
-        return false
-    }
+func monotonicSeconds() -> Double {
+    Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
+}
 
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        "-c",
-        """
-        trap '' HUP
-        if [ -n "$4" ]; then
-          /usr/bin/curl -s --noproxy '*' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $4" --data-binary @"$1" --connect-timeout 0.2 --max-time "$3" "$2" >/dev/null 2>&1
-        else
-          /usr/bin/curl -s --noproxy '*' -X POST -H 'Content-Type: application/json' --data-binary @"$1" --connect-timeout 0.2 --max-time "$3" "$2" >/dev/null 2>&1
-        fi
-        rm -f "$1"
-        """,
-        "masko-hook-sender",
-        bodyURL.path,
-        url,
-        timeout,
-        apiToken ?? "",
-    ]
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-
-    do {
-        try process.run()
-        return true
-    } catch {
-        try? FileManager.default.removeItem(at: bodyURL)
-        log("ERROR: background curl failed to start: \(error)")
-        return false
+/// Waits until `fd` is ready for `events` or `deadline` passes.
+func waitForSocket(_ fd: Int32, _ events: Int32, until deadline: Double) -> Bool {
+    while true {
+        let remaining = deadline - monotonicSeconds()
+        guard remaining > 0 else { return false }
+        var descriptor = pollfd(fd: fd, events: Int16(events), revents: 0)
+        let ready = poll(&descriptor, 1, Int32(min((remaining * 1_000).rounded(.up), 3_600_000)))
+        if ready > 0 { return true }
+        if ready == 0 || errno != EINTR { return false }
     }
 }
 
-func isServerHealthy(on port: UInt16, timeout: String = "0.4") -> Bool {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    process.arguments = [
-        "-s",
-        "--noproxy", "*",
-        "--connect-timeout", timeout,
-        "--max-time", timeout,
-        "http://127.0.0.1:\(port)/health",
-        "-o", "/dev/null",
-    ]
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return false }
-    process.waitUntilExit()
-    return process.terminationStatus == 0
+/// One HTTP/1.1 request to Masko on 127.0.0.1, answered or given up within
+/// `totalTimeout`, or `replyTimeout` after the request is sent. Status 0
+/// means no answer (nothing listening, timeout).
+///
+/// Performance: about 1 ms. No child process: the agent waits for this
+/// process on every synchronous hook, and curl cost 15 ms per call.
+func loopbackRequest(
+    method: String,
+    path: String,
+    port: UInt16,
+    body: [UInt8]?,
+    connectTimeout: Double,
+    totalTimeout: Double,
+    replyTimeout: Double? = nil
+) -> (statusCode: Int, body: [UInt8]?) {
+    let start = monotonicSeconds()
+    var deadline = start + totalTimeout
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return (0, nil) }
+    defer { close(fd) }
+
+    var on: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, socklen_t(MemoryLayout<Int32>.size))
+    _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = port.bigEndian
+    address.sin_addr.s_addr = UInt32(0x7F00_0001).bigEndian
+    let connected = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    if connected != 0 {
+        guard errno == EINPROGRESS,
+              waitForSocket(fd, POLLOUT, until: min(start + connectTimeout, deadline)) else { return (0, nil) }
+        var socketError: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) == 0, socketError == 0 else {
+            return (0, nil)
+        }
+    }
+
+    var head = "\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAccept: */*\r\nConnection: close\r\n"
+    if let apiToken, body != nil {
+        head += "Authorization: Bearer \(apiToken)\r\n"
+    }
+    if let body {
+        head += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n"
+    }
+    head += "\r\n"
+    var request = Array(head.utf8)
+    if let body { request.append(contentsOf: body) }
+
+    var sent = 0
+    while sent < request.count {
+        let written = request.withUnsafeBytes { write(fd, $0.baseAddress! + sent, request.count - sent) }
+        if written > 0 {
+            sent += written
+        } else if written < 0, errno == EAGAIN {
+            guard waitForSocket(fd, POLLOUT, until: deadline) else { return (0, nil) }
+        } else if written < 0, errno == EINTR {
+            continue
+        } else {
+            return (0, nil)
+        }
+    }
+
+    // The request is with Masko. A caller that must not wait gives the
+    // answer a shorter time than the whole exchange.
+    if let replyTimeout {
+        deadline = min(deadline, monotonicSeconds() + replyTimeout)
+    }
+
+    // Masko always answers with Content-Length and closes.
+    var response: [UInt8] = []
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    while true {
+        if let reply = parseHTTPResponse(response, atEndOfStream: false) {
+            return reply
+        }
+        let count = read(fd, &buffer, buffer.count)
+        if count > 0 {
+            response.append(contentsOf: buffer[0..<count])
+        } else if count == 0 {
+            return parseHTTPResponse(response, atEndOfStream: true) ?? (0, nil)
+        } else if errno == EAGAIN {
+            guard waitForSocket(fd, POLLIN, until: deadline) else { return (0, nil) }
+        } else if errno != EINTR {
+            return (0, nil)
+        }
+    }
 }
 
-func waitForHealthyServer(maxAttempts: Int, delayMs: useconds_t, healthTimeout: String = "0.4") -> UInt16? {
+/// The status and body of `response` once it is complete, else nil.
+func parseHTTPResponse(
+    _ response: [UInt8],
+    atEndOfStream: Bool
+) -> (statusCode: Int, body: [UInt8]?)? {
+    guard response.count >= 4,
+          let headEnd = (0...(response.count - 4)).first(where: {
+              response[$0] == 13 && response[$0 + 1] == 10 && response[$0 + 2] == 13 && response[$0 + 3] == 10
+          }),
+          let head = validUTF8String(Array(response[0..<headEnd])) else {
+        return nil
+    }
+    let lines = head.split(separator: "\r\n", omittingEmptySubsequences: false).map(String.init)
+    let statusParts = lines[0].split(separator: " ", maxSplits: 2)
+    guard statusParts.count >= 2, statusParts[0].hasPrefix("HTTP/"), let status = Int(statusParts[1]) else {
+        return atEndOfStream ? (0, nil) : nil
+    }
+    let available = response[(headEnd + 4)...]
+    let declaredLength = lines.dropFirst().lazy.compactMap { line -> Int? in
+        guard let colon = line.firstIndex(of: ":"),
+              line[..<colon].lowercased() == "content-length" else { return nil }
+        return Int(trimmed(line[line.index(after: colon)...], isTrimmed: isWhitespace))
+    }.first
+    if let declaredLength {
+        if available.count >= declaredLength {
+            return (status, Array(available.prefix(declaredLength)))
+        }
+        return atEndOfStream ? (status, Array(available)) : nil
+    }
+    return atEndOfStream ? (status, Array(available)) : nil
+}
+
+func postHook(
+    to port: UInt16,
+    body: [UInt8],
+    connectTimeout: Double,
+    timeout: Double,
+    replyTimeout: Double? = nil
+) -> (statusCode: Int, body: [UInt8]?) {
+    loopbackRequest(
+        method: "POST",
+        path: "/hook",
+        port: port,
+        body: body,
+        connectTimeout: connectTimeout,
+        totalTimeout: timeout,
+        replyTimeout: replyTimeout
+    )
+}
+
+func isServerHealthy(on port: UInt16, timeout: Double = 0.4) -> Bool {
+    loopbackRequest(
+        method: "GET",
+        path: "/health",
+        port: port,
+        body: nil,
+        connectTimeout: timeout,
+        totalTimeout: timeout
+    ).statusCode != 0
+}
+
+func waitForHealthyServer(maxAttempts: Int, delayMs: useconds_t, healthTimeout: Double = 0.4) -> UInt16? {
     var candidatePort = port
     for attempt in 1...maxAttempts {
         if let latestPort = readPortFromFile() {
@@ -253,7 +442,44 @@ func waitForHealthyServer(maxAttempts: Int, delayMs: useconds_t, healthTimeout: 
     return nil
 }
 
-// MARK: - Process tree walker (PermissionRequest only)
+// MARK: - Process tree walker
+
+/// Parent and command of one process, as `ps -o ppid=,comm=` reports them:
+/// the command is the process's own `argv[0]`.
+///
+/// Performance: two sysctl calls, a few microseconds. Each `ps` cost about
+/// 56 ms, six times per event.
+func parentAndCommand(
+    of pid: pid_t,
+    argumentBuffer: UnsafeMutableBufferPointer<UInt8>
+) -> (parent: pid_t, command: String)? {
+    var info = kinfo_proc()
+    var infoSize = MemoryLayout<kinfo_proc>.stride
+    var infoQuery = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&infoQuery, 4, &info, &infoSize, nil, 0) == 0, infoSize > 0, info.kp_proc.p_pid == pid else {
+        return nil
+    }
+    let shortName = withUnsafeBytes(of: &info.kp_proc.p_comm) { raw in
+        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    // KERN_PROCARGS2: argc, the executable path, zero padding, then argv.
+    var argumentQuery = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = argumentBuffer.count
+    var command = shortName
+    if sysctl(&argumentQuery, 3, argumentBuffer.baseAddress, &size, nil, 0) == 0,
+       size > MemoryLayout<Int32>.size {
+        var index = MemoryLayout<Int32>.size
+        while index < size, argumentBuffer[index] != 0 { index += 1 }
+        while index < size, argumentBuffer[index] == 0 { index += 1 }
+        let start = index
+        while index < size, argumentBuffer[index] != 0 { index += 1 }
+        if index > start {
+            command = String(decoding: UnsafeBufferPointer(rebasing: argumentBuffer[start..<index]), as: UTF8.self)
+        }
+    }
+    return (info.kp_eproc.e_ppid, command)
+}
 
 func walkProcessTree() -> (terminalPid: Int?, shellPid: Int?) {
     let terminals: Set<String> = [
@@ -267,26 +493,27 @@ func walkProcessTree() -> (terminalPid: Int?, shellPid: Int?) {
         "-zsh", "-bash", "-fish", "-sh"
     ]
 
-    var current = ProcessInfo.processInfo.processIdentifier
+    var argumentLimit: Int32 = 0
+    var argumentLimitSize = MemoryLayout<Int32>.size
+    var argumentLimitQuery = [CTL_KERN, KERN_ARGMAX]
+    if sysctl(&argumentLimitQuery, 2, &argumentLimit, &argumentLimitSize, nil, 0) != 0 || argumentLimit <= 0 {
+        argumentLimit = 1_048_576
+    }
+    // Not zeroed: the kernel fills what it returns and the rest is never read.
+    let argumentBuffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: Int(argumentLimit))
+    defer { argumentBuffer.deallocate() }
+
+    var current = getpid()
     var lastShell: Int?
+    // A process tree is a few levels deep; the bound only guards a loop.
+    var remainingLevels = 64
 
-    while current > 1 {
-        let pipe = Pipe()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-o", "ppid=,comm=", "-p", "\(current)"]
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { break }
-        process.waitUntilExit()
-
-        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !output.isEmpty else { break }
-
-        let parts = output.split(separator: " ", maxSplits: 1)
-        guard parts.count == 2, let parentPid = Int(parts[0]) else { break }
-        let comm = String(parts[1]).split(separator: "/").last.map(String.init) ?? String(parts[1])
+    while current > 1, remainingLevels > 0 {
+        remainingLevels -= 1
+        guard let (parentPid, fullCommand) = parentAndCommand(of: current, argumentBuffer: argumentBuffer) else {
+            break
+        }
+        let comm = fullCommand.split(separator: "/").last.map(String.init) ?? fullCommand
 
         if shells.contains(comm) {
             lastShell = Int(current)
@@ -294,7 +521,7 @@ func walkProcessTree() -> (terminalPid: Int?, shellPid: Int?) {
             return (Int(current), lastShell)
         }
 
-        current = Int32(parentPid)
+        current = parentPid
     }
 
     return (nil, nil)
@@ -323,7 +550,7 @@ func canonicalHookEventName(_ value: String) -> String {
     }
 }
 
-func normalizeGrokFields(_ json: inout [String: Any]) {
+func normalizeGrokFields(_ json: inout HookJSON) {
     let aliases = [
         "sessionId": "session_id",
         "permissionMode": "permission_mode",
@@ -338,39 +565,42 @@ func normalizeGrokFields(_ json: inout [String: Any]) {
         "subagentType": "agent_type",
     ]
     for (upstream, normalized) in aliases where json[normalized] == nil {
-        json[normalized] = json[upstream]
+        if let value = json[upstream] { json.set(normalized, value) }
     }
-    if let rawName = (json["hook_event_name"] ?? json["hookEventName"]) as? String {
-        json["hook_event_name"] = canonicalHookEventName(rawName)
+    if let rawName = (json["hook_event_name"] ?? json["hookEventName"])?.stringValue {
+        json.set("hook_event_name", .string(canonicalHookEventName(rawName)))
     }
 }
 
-func injectFields(into data: Data, terminalPid: Int?, shellPid: Int?, sourceTag: String?) -> Data {
-    guard var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        return data
-    }
+func injectFields(
+    into payload: HookJSON,
+    terminalPid: Int?,
+    shellPid: Int?,
+    sourceTag: String?
+) -> [UInt8] {
+    var json = payload
     if sourceTag == "grok-build" {
         normalizeGrokFields(&json)
     }
-    if let terminalPid { json["terminal_pid"] = terminalPid }
-    if let shellPid { json["shell_pid"] = shellPid }
+    if let terminalPid { json.set("terminal_pid", .integer(terminalPid)) }
+    if let shellPid { json.set("shell_pid", .integer(shellPid)) }
     // The Claude desktop app names its session for every process it starts;
     // Masko uses it to open that exact conversation.
     if sourceTag == "claude-code",
-       let hostSessionId = ProcessInfo.processInfo.environment["CLAUDE_CODE_HOST_SESSION_ID"],
+       let hostSessionId = environmentValue("CLAUDE_CODE_HOST_SESSION_ID"),
        hostSessionId.hasPrefix("local_") {
-        json["host_session_id"] = hostSessionId
+        json.set("host_session_id", .string(hostSessionId))
     }
     // The installer-provided source is the authoritative routing signal.
     // Some providers may add their own source field later; keep a copy for
     // diagnostics but do not let it override the connector we installed.
     if let sourceTag {
-        if let upstream = json["source"], (upstream as? String) != sourceTag {
-            json["upstream_source"] = upstream
+        if let upstream = json["source"], upstream.stringValue != sourceTag {
+            json.set("upstream_source", upstream)
         }
-        json["source"] = sourceTag
+        json.set("source", .string(sourceTag))
     }
-    return (try? JSONSerialization.data(withJSONObject: json)) ?? data
+    return json.serialized()
 }
 
 // MARK: - Main logic
@@ -380,11 +610,11 @@ let isCursorEvent = sourceTag == "cursor"
 let isKimiEvent = sourceTag == "kimi-code"
 let isGrokEvent = sourceTag == "grok-build"
 
-// Walk process tree for terminal positioning. Cursor direct hooks are
-// synchronous, so skip this enrichment for non-permission Cursor events.
+// Walk process tree for terminal positioning. Non-permission Cursor events
+// have never carried it, so they still do not.
 let (termPid, shellPid) = (isCursorEvent && !isPermissionEvent) ? (nil, nil) : walkProcessTree()
 let finalData = injectFields(
-    into: inputData,
+    into: payloadObject,
     terminalPid: termPid,
     shellPid: shellPid,
     sourceTag: sourceTag
@@ -403,7 +633,7 @@ if isPermissionEvent && !isKimiEvent {
     signal(SIGHUP) { _ in exit(0) }
 
     // Blocking POST - wait for user decision (up to 2 minutes)
-    let (statusCode, responseData) = syncPost(url: "http://127.0.0.1:\(healthyPort)/hook", body: finalData, timeout: "120")
+    let (statusCode, responseData) = postHook(to: healthyPort, body: finalData, connectTimeout: 1, timeout: 120)
 
     log("PermissionRequest done: HTTP \(statusCode)")
     if statusCode == 401 {
@@ -412,34 +642,30 @@ if isPermissionEvent && !isKimiEvent {
     // Only Masko's decision bodies (200 allow, 403 deny) go to the agent.
     // Anything else exits quietly so the agent shows its own prompt.
     if statusCode == 200 || statusCode == 403, let responseData {
-        FileHandle.standardOutput.write(responseData)
+        var written = 0
+        while written < responseData.count {
+            let count = responseData.withUnsafeBytes { write(STDOUT_FILENO, $0.baseAddress! + written, responseData.count - written) }
+            if count > 0 {
+                written += count
+            } else if count < 0, errno == EINTR {
+                continue
+            } else {
+                break
+            }
+        }
     }
     exit(statusCode == 403 ? 2 : 0)
 
 } else {
-    // Fire-and-forget: Claude Code uses async:true, but Cursor direct hooks do
-    // not support async and Cursor waits for this process. Hand Cursor
-    // non-permission events to a background curl and exit immediately.
-    if isCursorEvent || isKimiEvent || isGrokEvent {
-        guard let deliveryPort = readPortFromFile() ?? port else {
-            log("Fire-and-forget dropped: \(eventName) Masko is not running")
-            exit(0)
-        }
-        if backgroundPost(url: "http://127.0.0.1:\(deliveryPort)/hook", body: finalData, timeout: "1") {
-            log("Fire-and-forget handed off: \(eventName) -> background")
-        } else {
-            log("Fire-and-forget dropped: \(eventName) background handoff failed")
-        }
-        exit(0)
-    }
-
-    // One quick probe: an event is not worth delaying the agent's tool call.
-    guard let healthyPort = waitForHealthyServer(maxAttempts: 1, delayMs: 0, healthTimeout: "0.25") else {
+    // Fire-and-forget. Claude Code uses async:true, but Codex, Cursor, Kimi
+    // and Grok wait for this process: an event is not worth delaying the
+    // agent's tool call. One request, given up a quarter of a second after
+    // it is sent; a Masko that is not listening refuses it at once.
+    let (code, _) = postHook(to: listeningPort, body: finalData, connectTimeout: 0.25, timeout: 2, replyTimeout: 0.25)
+    if code == 0 {
         log("Fire-and-forget dropped: \(eventName) server not healthy")
-        exit(0)
+    } else {
+        log("Fire-and-forget done: \(eventName) -> HTTP \(code)")
     }
-
-    let (code, _) = syncPost(url: "http://127.0.0.1:\(healthyPort)/hook", body: finalData, timeout: "2")
-    log("Fire-and-forget done: \(eventName) -> HTTP \(code)")
     exit(0)
 }

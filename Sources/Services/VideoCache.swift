@@ -50,15 +50,22 @@ final class VideoCache: Sendable {
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     }
 
+    private static let hexDigits = Array("0123456789abcdef".utf8)
+
     /// Stable cache key: hashes host+path only, ignores query string (signed
     /// URLs stay stable across signature refreshes), preserves file extension
     /// so AVPlayer can still infer the format.
     static func cacheKey(for url: URL) -> String {
         let canonical = (url.host ?? "") + url.path
-        let hash = SHA256.hash(data: Data(canonical.utf8))
-            .prefix(16)
-            .map { String(format: "%02x", $0) }
-            .joined()
+        // Performance: called for every clip of every mascot at launch (176
+        // of 1809 busy samples); a format string per byte was most of it.
+        var hexBytes: [UInt8] = []
+        hexBytes.reserveCapacity(32)
+        for byte in SHA256.hash(data: Data(canonical.utf8)).prefix(16) {
+            hexBytes.append(Self.hexDigits[Int(byte >> 4)])
+            hexBytes.append(Self.hexDigits[Int(byte & 0x0F)])
+        }
+        let hash = String(decoding: hexBytes, as: UTF8.self)
         let ext = (url.path as NSString).pathExtension
         return ext.isEmpty ? hash : "\(hash).\(ext)"
     }
