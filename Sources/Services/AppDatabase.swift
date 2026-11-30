@@ -74,6 +74,12 @@ final class AppDatabase: @unchecked Sendable {
 
         do {
             var config = Configuration()
+            // Several AppDatabase objects can open the same masko.db (the
+            // shared one, an account switch, a sign-out reconcile, a ledger's
+            // totals backfill still running on the old one). Without a busy
+            // timeout a write that meets another connection's write fails at
+            // once with "database is locked" and the token row is dropped.
+            config.busyMode = .timeout(10)
             config.prepareDatabase { db in
                 try db.execute(sql: "PRAGMA journal_mode = WAL")
                 try db.execute(sql: "PRAGMA synchronous = FULL")

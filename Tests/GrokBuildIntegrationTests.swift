@@ -138,6 +138,15 @@ struct GrokBuildIntegrationTests {
         #expect(annotations?["Anything else?"]?["notes"] == "Run smoke tests")
     }
 
+    @Test("multi-select picks with a comma in a label stay whole")
+    func multiSelectLabelsWithCommas() {
+        let options = ["Yes", "Yes, proceed", "No"]
+        #expect(GrokACPQuestionTransport.pickedLabels(in: "Yes, proceed", options: options) == ["Yes, proceed"])
+        #expect(GrokACPQuestionTransport.pickedLabels(in: "No, Yes, proceed", options: options) == ["No", "Yes, proceed"])
+        #expect(GrokACPQuestionTransport.pickedLabels(in: "No, Yes", options: options) == ["No", "Yes"])
+        #expect(GrokACPQuestionTransport.pickedLabels(in: "my own words", options: options) == nil)
+    }
+
     @Test("ACP permission request is normalized")
     func permissionRequestIsNormalized() {
         let object: [String: Any] = [

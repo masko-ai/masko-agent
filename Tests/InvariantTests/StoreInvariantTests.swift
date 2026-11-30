@@ -189,7 +189,9 @@ final class StoreInvariantTests: PropertySuite {
     /// HELD on 150 random non-decreasing Codex series, with the app
     /// restarted (a new ledger on the same database) at a random point: the
     /// rows add up to the last running total. Was: the first total after a
-    /// restart was counted again in full.
+    /// restart was counted again in full. Was also: a row written while the
+    /// old ledger's totals backfill held the write lock failed at once with
+    /// "database is locked" and was dropped (AppDatabase now waits).
     func testI34_CodexDeltasAddUpAcrossARestart() throws {
         forAll(runs: 150, generate: { g -> (series: [(Int, Int)], restartAt: Int) in
             var input = 0, output = 0
@@ -370,12 +372,12 @@ final class StoreInvariantTests: PropertySuite {
         XCTAssertEqual(Self.roundTrip(["Yes, proceed", "No"], picked: ["Yes, proceed"]), ["Yes, proceed"])
     }
 
-    /// COUNTEREXAMPLE (open): the card sends a multi-select answer as one
+    /// COUNTEREXAMPLE (by design): the card sends a multi-select answer as one
     /// ", "-joined text, so labels that are joins of other labels cannot be
     /// told apart. Minimal case: options "a", "b" and "a, b", with "a" and
-    /// "b" picked, arrive as the single label "a, b". A fix needs the card to
-    /// pass the picked set itself to the OpenCode transport.
+    /// "b" picked, arrive as the single label "a, b".
     func testI37_LabelsThatAreJoinsOfOtherLabelsAreAmbiguous() {
+        // By design: ", "-joined text is Claude Code's AskUserQuestion answer format, which the card and every transport share.
         XCTExpectFailure("the answer text is the same for both picks")
         XCTAssertEqual(Set(Self.roundTrip(["a", "b", "a, b"], picked: ["a", "b"])), ["a", "b"])
     }

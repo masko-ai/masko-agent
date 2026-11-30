@@ -65,7 +65,7 @@ final class GrokACPQuestionTransport: GrokACPReplyingTransport {
                 .compactMap { $0["label"] as? String }
             let isMultiSelect = question["multiSelect"] as? Bool ?? false
             let selected = isMultiSelect
-                ? answer.components(separatedBy: ", ").filter(optionLabels.contains)
+                ? pickedLabels(in: answer, options: optionLabels) ?? []
                 : (optionLabels.contains(answer) ? [answer] : [])
 
             if selected.isEmpty {
@@ -84,6 +84,23 @@ final class GrokACPQuestionTransport: GrokACPReplyingTransport {
             result["annotations"] = annotations
         }
         return result
+    }
+
+    /// The option labels a multi-select answer joined with ", ", read back
+    /// against the labels themselves so a label holding ", " ("Yes, proceed")
+    /// stays one pick. Nil when the text is not made of option labels only.
+    static func pickedLabels(in answer: String, options: [String]) -> [String]? {
+        if answer.isEmpty { return [] }
+        // Longest labels first, so "Yes, proceed" wins over "Yes".
+        for label in options.sorted(by: { $0.count > $1.count }) where answer.hasPrefix(label) {
+            let rest = answer.dropFirst(label.count)
+            if rest.isEmpty { return [label] }
+            guard rest.hasPrefix(", "), let tail = pickedLabels(in: String(rest.dropFirst(2)), options: options) else {
+                continue
+            }
+            return [label] + tail
+        }
+        return nil
     }
 
     func sendAllowWithUpdatedPermissions(_ permissions: [[String: Any]]) {
