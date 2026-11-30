@@ -70,10 +70,6 @@ TRACE_PROFILES = {
         "names": ("interactive::doubleClicked",),
         "latency": (),
     },
-    "slap": {
-        "names": ("motion::slapped", "motion::slapMagnitude", "action::boop"),
-        "latency": ("motion::slapped=action::boop",),
-    },
 }
 
 

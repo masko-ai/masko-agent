@@ -436,7 +436,11 @@ final class MaskoMCPToolbox {
             guard let pairing = await host.pairRemoteAgent() else {
                 return .failure("masko.ai could not be reached. Try again in a moment.")
             }
-            return MaskoMCPToolResult(text: "Pairing code \(pairing.code), good for 10 minutes. On the remote machine, with the Masko Agent Hermes plugin installed, run: python3 ~/.hermes/plugins/masko-agent/pair.py \(pairing.code)")
+            // pair.py talks to masko.ai unless told otherwise: name the server
+            // when this app uses another one (a dev build), or the pairing
+            // would go to the wrong place.
+            let server = AgentRelayClient.baseURL == "https://masko.ai" ? "" : " \(AgentRelayClient.baseURL)"
+            return MaskoMCPToolResult(text: "Pairing code \(pairing.code), good for 10 minutes. On the remote machine, with the Masko Agent Hermes plugin installed, run: python3 ~/.hermes/plugins/masko-agent/pair.py \(pairing.code)\(server)")
         case "list_remote_agents":
             guard let agents = await host.remoteAgents() else {
                 return .failure("masko.ai could not be reached. Try again in a moment.")

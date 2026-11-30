@@ -392,7 +392,6 @@ def load_markers(path: Path | None, start: datetime, end: datetime) -> list[dict
     markers: list[dict[str, Any]] = []
     interesting = (
         'interactive::',
-        'motion::',
         'behavior::',
         'action::',
         'codex/session::'

@@ -42,7 +42,9 @@ enum AgentInstallToken {
     }
 
     /// Who the token belongs to: a hash of this Mac's hardware id and this
-    /// app's bundle id. The hardware id itself never leaves the Mac.
+    /// app's bundle id. The hardware id itself never leaves the Mac; the hash
+    /// is sent when asking for a token, so masko.ai knows a new install of
+    /// the same Mac.
     static let owner: String = {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
         defer { IOObjectRelease(service) }
@@ -140,9 +142,13 @@ enum AgentInstallToken {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        // `owner` (the hash, never the hardware id) lets masko.ai hand this
+        // Mac's earlier install over to the new one: its visit address,
+        // contacts and paired agents keep working after a lost token.
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
             "app_version": version ?? "dev",
-            "os_version": ProcessInfo.processInfo.operatingSystemVersionString
+            "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
+            "owner": owner
         ])
         guard let (data, response) = try? await session.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 201,

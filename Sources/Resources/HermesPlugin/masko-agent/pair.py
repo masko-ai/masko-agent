@@ -81,6 +81,16 @@ def set_up_hermes() -> bool:
                      "mascot instead: hermes config set security.approval.transport masko-agent")
 
     print("Hermes is set up: its state and questions show on the mascot. " + approvals)
+    # Hermes's own approval mode decides which commands ask at all; it is the
+    # person's choice, so it is explained, never changed.
+    ok, mode = _run(hermes, "config", "get", "approvals.mode")
+    mode = mode.strip() if ok else ""
+    if mode in ("", "smart"):
+        print("Hermes approves low-risk commands itself (approvals.mode: smart); risky ones show on the "
+              "mascot. To send every approval to the mascot: hermes config set approvals.mode manual")
+    elif mode == "off":
+        print("Hermes approvals are off (approvals.mode: off), so none show on the mascot. "
+              "To turn them on: hermes config set approvals.mode manual")
     # Hermes keeps the plugin loaded in its gateway process; `restart` can
     # hang when the gateway was started on demand, `stop` does not, and the
     # next `hermes chat` starts a fresh one.
