@@ -9,7 +9,7 @@
 # reuse its artifact for the later steps.
 #
 # Crash symbols: after `dist`, run `make agent-upload-dsyms` in masko-core.
-# It uploads .build/apple/Products/Release/masko.dSYM to PostHog as
+# It uploads the release build's masko.dSYM to PostHog as
 # com.masko.agent.
 #
 # Masko Agent ships beside Masko for Mac, so nothing here may produce or
@@ -96,6 +96,15 @@ cmd_build() {
     }
   done
   install_name_tool -add_rpath @loader_path/../Frameworks "$RELEASE_APP/Contents/MacOS/$EXECUTABLE" 2>/dev/null || true
+  # Debug names go to build/release/dSYMs (for crash reports); the shipped
+  # binaries drop them, about 40% of the app. Before signing: the
+  # signature covers the stripped files.
+  rm -rf "$BUILD_DIR/release/dSYMs"
+  mkdir -p "$BUILD_DIR/release/dSYMs"
+  for binary in "$RELEASE_APP/Contents/MacOS/$EXECUTABLE" "$RELEASE_APP/Contents/MacOS/hook-sender" "$RELEASE_APP/Contents/MacOS/masko-agent-mcp"; do
+    dsymutil "$binary" -o "$BUILD_DIR/release/dSYMs/$(basename "$binary").dSYM" 2>/dev/null || true
+    strip -x "$binary"
+  done
   cp "$ROOT/Info.plist" "$RELEASE_APP/Contents/Info.plist"
   cp -R "$PRODUCTS/masko_masko.bundle" "$RELEASE_APP/Contents/Resources/"
   cp "$ROOT"/Sources/Resources/Fonts/*.ttf "$RELEASE_APP/Contents/Resources/Fonts/" 2>/dev/null || true
