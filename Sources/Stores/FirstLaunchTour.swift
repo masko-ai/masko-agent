@@ -17,7 +17,7 @@ import SwiftUI
 ///
 /// A pose named `tour:<button>` lights that button of the dial while the
 /// mascot moves to it: `agents`, `connect`, `mascots`, `snooze` or
-/// `settings`. `tour:<button>:wait` also opens that button's level and,
+/// `settings`; `tour:menu` only opens the dial. `tour:<button>:wait` also opens that button's level and,
 /// once the mascot is there, waits for the person during one pass of its
 /// loop at most (2.5 seconds), so the answer starts as that pass ends.
 /// Each talking clip's `captions` show in the mascot's speech bubble. The
@@ -47,13 +47,20 @@ final class FirstLaunchTour {
 
     /// What a pose named `tour:<button>[:wait]` asks for. Pure.
     struct PoseCue: Equatable {
-        let item: AppMenuItem
+        /// The button to light; nil for `tour:menu`, which only opens the dial.
+        let item: AppMenuItem?
         let waits: Bool
 
         init?(node: String) {
             let parts = node.split(separator: ":").map(String.init)
-            guard parts.count >= 2, parts[0] == "tour", let item = Self.items[parts[1]] else { return nil }
-            self.item = item
+            guard parts.count >= 2, parts[0] == "tour" else { return nil }
+            if parts[1] == "menu" {
+                item = nil
+            } else if let item = Self.items[parts[1]] {
+                self.item = item
+            } else {
+                return nil
+            }
             waits = parts.dropFirst(2).contains("wait")
         }
 
@@ -191,8 +198,12 @@ final class FirstLaunchTour {
                     Self.log("start \(edge.id) at \(Date().timeIntervalSince1970)")
                     lines = edge.captions ?? []
                     if let cue = PoseCue(node: edge.target) {
-                        light(cue.item)
-                        if cue.waits { openLevel(of: cue.item) }
+                        if let item = cue.item {
+                            light(item)
+                            if cue.waits { openLevel(of: item) }
+                        } else {
+                            openMenu()
+                        }
                     }
                 } else {
                     lines = []
@@ -200,7 +211,7 @@ final class FirstLaunchTour {
             }
             if let t = clock?.time {
                 while let next = lines.first, next.start <= t {
-                    caption.setText(next.text)
+                    show(next.text)
                     lines.removeFirst()
                 }
             }
@@ -281,12 +292,27 @@ final class FirstLaunchTour {
         }
     }
 
+    /// A line goes under the ring while the dial is open (it hides the
+    /// speech bubble), else in the bubble.
+    private func show(_ line: String) {
+        if let store, store.appMenuStore.isActive {
+            withAnimation(.easeOut(duration: 0.15)) { store.appMenuStore.guideCaption = line }
+        } else {
+            caption.setText(line)
+        }
+    }
+
     // MARK: - The dial
 
-    private func light(_ item: AppMenuItem) {
+    private func openMenu() {
         guard let store else { return }
         if !store.appMenuStore.isActive { store.openAppMenu(trigger: .rightClick) }
         store.appMenuStore.isGuided = true
+    }
+
+    private func light(_ item: AppMenuItem) {
+        guard let store else { return }
+        openMenu()
         if let index = store.appMenuStore.items.firstIndex(of: item) {
             store.appMenuStore.selectIndex(index)
         }
@@ -301,6 +327,7 @@ final class FirstLaunchTour {
     private func closeMenu() {
         guard let store else { return }
         store.appMenuStore.isGuided = false
+        store.appMenuStore.guideCaption = nil
         if store.appMenuStore.isActive { store.closeAppMenu() }
     }
 

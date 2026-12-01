@@ -92,9 +92,17 @@ struct AppRadialMenuView: View {
                         : center)
                     .animation(Motion.standard(Motion.fast), value: store.selectedIndex)
             }
-            bottomLabel
-                .position(labelPosition(center: center, radius: radius))
-                .opacity(revealed ? 1 : 0)
+            if let line = store.guideCaption {
+                // Above the chips, in the headroom over the ring: the
+                // chips stay clear.
+                guideLabel(line)
+                    .position(x: center.x, y: center.y - radius - MascotOverlayGeometry.dialChipSize / 2 - 22)
+                    .opacity(revealed ? 1 : 0)
+            } else {
+                bottomLabel
+                    .position(labelPosition(center: center, radius: radius))
+                    .opacity(revealed ? 1 : 0)
+            }
         }
     }
 
@@ -237,7 +245,29 @@ struct AppRadialMenuView: View {
 
     // MARK: - Selected name + "N waiting" badge (below the ring)
 
-    private var bottomLabel: some View {
+    private var bottomLabel: some View { nameLabel }
+
+    /// During the first-launch tour: what the mascot is saying, above the
+    /// chips, since the dial hides the speech bubble.
+    private func guideLabel(_ line: String) -> some View {
+        Text(line)
+            .font(MaskoType.caption)
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: 250)
+            .fixedSize(horizontal: false, vertical: true)
+        .id(line)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(chipFill))
+        .shadow(color: .black.opacity(0.22), radius: 4, x: 0, y: 1)
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    private var nameLabel: some View {
         HStack(spacing: 7) {
             Text(store.selectedItem?.title ?? "")
                 .font(MaskoType.label)

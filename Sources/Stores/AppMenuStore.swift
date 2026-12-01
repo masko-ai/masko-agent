@@ -378,6 +378,9 @@ final class AppMenuStore {
     /// The first-launch tour is showing the dial: it never closes by itself
     /// then, as while the pointer is over it.
     var isGuided = false
+    /// What the mascot is saying during the tour, shown under the ring in
+    /// place of the speech bubble the dial hides.
+    var guideCaption: String?
 
     func setPointerInside(_ inside: Bool) {
         isPointerInside = inside
@@ -532,6 +535,7 @@ final class AppMenuStore {
     }
 
     private func close(reason: String) {
+        guideCaption = nil
         if isActive { print("[masko-agent] quick actions closed: \(reason)") }
         isPointerInside = false
         // A reopen ("replaced") is not a dismissal: the ring stays up.

@@ -14,6 +14,12 @@ final class FirstLaunchTourTests: XCTestCase {
         XCTAssertEqual(cue?.waits, true)
     }
 
+    func testMenuOnlyOpensTheDial() {
+        let cue = FirstLaunchTour.PoseCue(node: "tour:menu")
+        XCTAssertNotNil(cue)
+        XCTAssertNil(cue?.item)
+    }
+
     func testOtherPosesAskForNothing() {
         XCTAssertNil(FirstLaunchTour.PoseCue(node: "idle"))
         XCTAssertNil(FirstLaunchTour.PoseCue(node: "tour-p1"))
