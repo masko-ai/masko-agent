@@ -58,7 +58,7 @@ struct MenuBarView: View {
         // The two links the tour ends on, always here.
         Button("Make your own mascot…") {
             AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "own_mascot"])
-            NSWorkspace.shared.open(FirstLaunchTour.connectPage)
+            NSWorkspace.shared.open(FirstLaunchTour.ownMascotPage)
         }
         Button("Masko Agent on GitHub…") {
             AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "github"])

@@ -30,7 +30,8 @@ final class FirstLaunchTour {
     static let holdInput = "action::tourActive"
     static let connectedInput = "action::tourConnected"
     static let skippedInput = "action::tourSkipped"
-    static let connectPage = URL(string: "https://masko.ai/docs/mcp")!
+    /// Where "Make your own mascot" leads: the tutorial from sign-in to the mascot on screen.
+    static let ownMascotPage = URL(string: "https://masko.ai/docs/tutorials/masko-agent-mascot")!
     static let githubPage = URL(string: "https://github.com/masko-ai/masko-agent")!
     static let waitSeconds: TimeInterval = 2.5
 
@@ -508,7 +509,7 @@ final class TourEndCard {
         let host = FirstClickHostingView(rootView: TourEndCardView(
             openMasko: {
                 AnalyticsService.shared.track(.tourCardAction, properties: ["action": "masko"])
-                NSWorkspace.shared.open(FirstLaunchTour.connectPage)
+                NSWorkspace.shared.open(FirstLaunchTour.ownMascotPage)
             },
             openGitHub: {
                 AnalyticsService.shared.track(.tourCardAction, properties: ["action": "github"])
@@ -599,7 +600,7 @@ struct TourEndCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button(action: openMasko) {
-                    Text("Open masko.ai")
+                    Text("Show me how")
                         .font(MaskoType.label)
                         .foregroundStyle(CansonCeremony.panel)
                         .padding(.horizontal, 14)

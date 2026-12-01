@@ -1199,7 +1199,7 @@ final class AppStore {
         case .replayTour:
             replayFirstLaunchTour()
         case .ownMascot:
-            NSWorkspace.shared.open(FirstLaunchTour.connectPage)
+            NSWorkspace.shared.open(FirstLaunchTour.ownMascotPage)
         case .quit:
             AppDelegate.quit(.menuBar)
         case .back:
