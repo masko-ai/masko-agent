@@ -78,6 +78,9 @@ final class AgentRelayClient {
         let reply = await Self.call("POST", "/api/agent/heartbeat", body: ["app_version": version])
         lastPing = HeartbeatSchedule.Ping(at: Date(), succeeded: reply != nil)
         if let reply { pairedAgents = (reply["relay_links"] as? Int) ?? 0 }
+        if let installId = reply?["install_id"] as? String {
+            AnalyticsService.shared.setAgentInstallId(installId)
+        }
         if HeartbeatSchedule.isActive(pairedAgents: pairedAgents, pairingUntil: pairingUntil, now: Date()) {
             startInbox()
         } else {

@@ -45,13 +45,25 @@ struct MenuBarView: View {
         }
 
         if appStore.firstLaunchTour != nil {
-            Button("Skip the tour") { appStore.firstLaunchTour?.skip() }
+            Button("Skip the tour") {
+                AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "skip_tour"])
+                appStore.firstLaunchTour?.skip()
+            }
         } else if appStore.canReplayFirstLaunchTour {
-            Button("Replay the tour") { appStore.replayFirstLaunchTour() }
+            Button("Replay the tour") {
+                AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "replay_tour"])
+                appStore.replayFirstLaunchTour()
+            }
         }
         // The two links the tour ends on, always here.
-        Button("Make your own mascot…") { NSWorkspace.shared.open(FirstLaunchTour.connectPage) }
-        Button("Masko Agent on GitHub…") { NSWorkspace.shared.open(FirstLaunchTour.githubPage) }
+        Button("Make your own mascot…") {
+            AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "own_mascot"])
+            NSWorkspace.shared.open(FirstLaunchTour.connectPage)
+        }
+        Button("Masko Agent on GitHub…") {
+            AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "github"])
+            NSWorkspace.shared.open(FirstLaunchTour.githubPage)
+        }
 
         Divider()
 

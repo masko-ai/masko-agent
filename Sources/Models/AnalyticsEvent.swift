@@ -49,6 +49,27 @@ enum AnalyticsEvent: String {
     case signedIn                  = "desktop_signed_in"
     case mascotAddedFromLink       = "desktop_mascot_added_from_link"
 
+    // First-launch tour (FirstLaunchTour)
+    /// The tour began; `sound_prompt` says whether the Mac was silent first.
+    case tourStarted               = "desktop_tour_started"
+    /// One clip of the tour started: `clip`, `step`, `seconds`.
+    case tourStep                  = "desktop_tour_step"
+    /// The Mac was muted or silent before the tour: `muted_in_app`, `sound_on_after`.
+    case tourSoundPrompt           = "desktop_tour_sound_prompt"
+    /// What the person did when the tour waited on Connect:
+    /// `answer` connected, not_connected or no_answer.
+    case tourConnectAnswered       = "desktop_tour_connect_answered"
+    /// The tour reached its end: `steps`, `seconds`.
+    case tourFinished              = "desktop_tour_finished"
+    /// Skipped from the menu bar: `last_clip`, `steps`, `seconds`.
+    case tourSkipped               = "desktop_tour_skipped"
+    /// The tour could not start (the mascot never played its first clip).
+    case tourNotStarted            = "desktop_tour_not_started"
+    /// The end card: `action` masko, github, close (Done or the cross) or timed_out.
+    case tourCardAction            = "desktop_tour_card_action"
+    /// A link in the menu bar menu: `link` own_mascot, github, skip_tour or replay_tour.
+    case menuBarLinkClicked        = "desktop_menu_bar_link_clicked"
+
     // Mascot usage
     case mascotActivated      = "desktop_mascot_activated"
     case mascotInstalled      = "desktop_mascot_installed"

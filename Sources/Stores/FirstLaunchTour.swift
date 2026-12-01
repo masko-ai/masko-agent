@@ -87,6 +87,11 @@ final class FirstLaunchTour {
     private var skipped = false
     private var task: Task<Void, Never>?
     private var connectOutcome: AgentConnectionOutcome?
+    /// When the tour started, the clips it has played and the last one.
+    private var startedAt: Date?
+    private var steps = 0
+    private var lastClip: String?
+    private var hadSoundPrompt = false
     private var endCard: TourEndCard?
 
     init(store: AppStore, overlay: OverlayManager) {
@@ -101,6 +106,7 @@ final class FirstLaunchTour {
 
     func skip() {
         Self.log("skipped")
+        AnalyticsService.shared.track(.tourSkipped, properties: progress(["last_clip": lastClip ?? "none"]))
         skipped = true
         finish()
     }
@@ -111,6 +117,14 @@ final class FirstLaunchTour {
     }
 
     // MARK: - Playing the canvas's tour
+
+    /// The tour's progress on every event: steps played and seconds since it began.
+    private func progress(_ extra: [String: Any]) -> [String: Any] {
+        var properties = extra
+        properties["steps"] = steps
+        if let startedAt { properties["seconds"] = Int(Date().timeIntervalSince(startedAt)) }
+        return properties
+    }
 
     static func log(_ message: String) {
         print("[masko-agent] [tour] \(message)")
@@ -129,6 +143,8 @@ final class FirstLaunchTour {
         guard !skipped, let store else { return }
         await askForSound()
         guard !skipped else { return }
+        startedAt = Date()
+        AnalyticsService.shared.track(.tourStarted, properties: ["sound_prompt": hadSoundPrompt])
 
         store.publishAgentInput(Self.holdInput, value: true)
         defer { store.publishAgentInput(Self.holdInput, value: false) }
@@ -138,6 +154,7 @@ final class FirstLaunchTour {
         closeMenu()
         guard finished, !skipped else { return }
 
+        AnalyticsService.shared.track(.tourFinished, properties: progress([:]))
         UserDefaults.standard.set(true, forKey: Self.doneKey)
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         store.mascotSpeechSurface.clear(source: MaskoMCPAppHost.interactionSource)
@@ -196,6 +213,9 @@ final class FirstLaunchTour {
                         overlay?.setMascotWindowAlpha(1)
                     }
                     Self.log("start \(edge.id) at \(Date().timeIntervalSince1970)")
+                    steps += 1
+                    lastClip = edge.id
+                    AnalyticsService.shared.track(.tourStep, properties: progress(["clip": edge.id]))
                     lines = edge.captions ?? []
                     // A move toward a tour pose; a pose's own loop asks nothing.
                     if let cue = PoseCue(node: edge.target), edge.source != edge.target {
@@ -220,6 +240,7 @@ final class FirstLaunchTour {
                 if Date() > startDeadline {
                     store.publishAgentInput(Self.arriveInput, value: false)
                     Self.log("the tour never started")
+                    AnalyticsService.shared.track(.tourNotStarted)
                     return false
                 }
                 // A start sent while the mascot finished something else
@@ -248,6 +269,9 @@ final class FirstLaunchTour {
             try? await Task.sleep(nanoseconds: 700_000_000)
         }
         closeMenu()
+        let answer = connectOutcome == .connected ? "connected"
+            : connectOutcome == nil ? "no_answer" : "not_connected"
+        AnalyticsService.shared.track(.tourConnectAnswered, properties: progress(["answer": answer]))
         let input = connectOutcome == .connected ? Self.connectedInput : Self.skippedInput
         // The player follows one of the tour's inputs at a time: the answer
         // takes the hold's place until its clip starts.
@@ -270,6 +294,14 @@ final class FirstLaunchTour {
     /// mascot muted in the menu bar), ask for sound first and wait a little.
     private func askForSound() async {
         guard SystemOutputVolume.isMutedOrSilent() || SoundPreference.shared.isMuted else { return }
+        hadSoundPrompt = true
+        let mutedInApp = SoundPreference.shared.isMuted
+        defer {
+            AnalyticsService.shared.track(.tourSoundPrompt, properties: [
+                "muted_in_app": mutedInApp,
+                "sound_on_after": !SystemOutputVolume.isMutedOrSilent() && !SoundPreference.shared.isMuted
+            ])
+        }
         caption.setText(SoundPreference.shared.isMuted
             ? "I'm muted. Turn Mute off in my menu bar menu to hear me 🔊"
             : "Turn your sound on to hear me 🔊")
@@ -474,9 +506,18 @@ final class TourEndCard {
         made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         made.becomesKeyOnlyIfNeeded = true
         let host = FirstClickHostingView(rootView: TourEndCardView(
-            openMasko: { NSWorkspace.shared.open(FirstLaunchTour.connectPage) },
-            openGitHub: { NSWorkspace.shared.open(FirstLaunchTour.githubPage) },
-            close: { [weak self] in self?.close() },
+            openMasko: {
+                AnalyticsService.shared.track(.tourCardAction, properties: ["action": "masko"])
+                NSWorkspace.shared.open(FirstLaunchTour.connectPage)
+            },
+            openGitHub: {
+                AnalyticsService.shared.track(.tourCardAction, properties: ["action": "github"])
+                NSWorkspace.shared.open(FirstLaunchTour.githubPage)
+            },
+            close: { [weak self] in
+                AnalyticsService.shared.track(.tourCardAction, properties: ["action": "close"])
+                self?.close()
+            },
             hover: { [weak self] inside in self?.hovered = inside }
         ))
         host.frame = NSRect(origin: .zero, size: size)
@@ -496,6 +537,7 @@ final class TourEndCard {
                 guard let self, !Task.isCancelled else { return }
                 if !self.hovered { left -= 0.5 }
             }
+            AnalyticsService.shared.track(.tourCardAction, properties: ["action": "timed_out"])
             self?.close()
         }
         made.alphaValue = 0

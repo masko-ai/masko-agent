@@ -105,6 +105,18 @@ final class AnalyticsService {
 
     }
 
+    static let agentInstallIdKey = "agent_install_id"
+
+    /// This install's id on masko.ai (from its token or a heartbeat). Every
+    /// event then carries it, so app events join the server's
+    /// agent_install_* events for the same install.
+    func setAgentInstallId(_ id: String) {
+        guard !id.isEmpty, UserDefaults.app.string(forKey: Self.agentInstallIdKey) != id else { return }
+        UserDefaults.app.set(id, forKey: Self.agentInstallIdKey)
+        guard !Self.isRunningUnitTests, started, isEnabled else { return }
+        PostHogSDK.shared.register([Self.agentInstallIdKey: id])
+    }
+
     /// Send an event. No-op when analytics are disabled.
     func track(_ event: AnalyticsEvent, properties: [String: Any] = [:]) {
         guard !Self.isRunningUnitTests else { return }
@@ -1013,6 +1025,9 @@ final class AnalyticsService {
             "analytics_schema_version": 2,
             Self.productPropertyKey: AppIdentity.analyticsProduct,
         ]
+        if let installId = UserDefaults.app.string(forKey: Self.agentInstallIdKey) {
+            properties[Self.agentInstallIdKey] = installId
+        }
         #if DEBUG
         properties["analytics_environment"] = "development"
         #else

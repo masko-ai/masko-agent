@@ -160,6 +160,9 @@ enum AgentInstallToken {
         }
         store(token)
         lock.withLock { cached = token }
+        if let installId = body["install_id"] as? String {
+            AnalyticsService.shared.setAgentInstallId(installId)
+        }
         return token
     }
 
