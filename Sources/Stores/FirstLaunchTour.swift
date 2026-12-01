@@ -197,7 +197,8 @@ final class FirstLaunchTour {
                     }
                     Self.log("start \(edge.id) at \(Date().timeIntervalSince1970)")
                     lines = edge.captions ?? []
-                    if let cue = PoseCue(node: edge.target) {
+                    // A move toward a tour pose; a pose's own loop asks nothing.
+                    if let cue = PoseCue(node: edge.target), edge.source != edge.target {
                         if let item = cue.item {
                             light(item)
                             if cue.waits { openLevel(of: item) }
