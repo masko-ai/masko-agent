@@ -25,11 +25,15 @@ Masko for Mac, and both can be installed on the same Mac.
 
 Ask Claude Code, Codex, Cursor or another agent:
 
-> Install Masko Agent.
+> Install Masko Agent: `curl -fsSL https://masko.ai/agent/install | bash`
 
-The agent runs one install command. Masko Agent starts, Ko (the first
-mascot) appears on your desktop, and your agents are connected. There is no
-setup screen and no account to create.
+Or run that command in Terminal yourself, or download the app from
+[masko.ai/agent](https://masko.ai/agent). The script downloads the signed
+app from masko.ai, checks its size and that Masko's Apple team signed it,
+copies it to Applications without asking for a password, and opens it.
+
+Ko (the first mascot) lands on your desktop and shows you around its menu.
+There is no account to create.
 
 ## Connected agents
 
