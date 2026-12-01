@@ -29,7 +29,9 @@ EXECUTABLE="masko-agent"
 BUILD_DIR="$ROOT/build"
 RELEASE_APP="$BUILD_DIR/release/$APP_NAME.app"
 DMG="$BUILD_DIR/Masko-Agent.dmg"
-PRODUCTS="$ROOT/.build/apple/Products/Release"
+# Set by cmd_build from `swift build --show-bin-path`: the folder moved from
+# .build/apple to .build/out between Swift versions.
+PRODUCTS=""
 ENTITLEMENTS="$ROOT/Sources/masko-agent.entitlements"
 BUCKET_PATH="gs://masco-public/masko-agent"
 PUBLIC_URL="https://assets.masko.ai/masko-agent"
@@ -69,13 +71,17 @@ cmd_build() {
   require_identity
   echo "Building $APP_NAME (release)..."
   swift_release_build
-  # SwiftPM's Bundle.module looks beside the .app root; the bundle lives in
-  # Contents/Resources, so point the accessor there and build again.
-  local accessor="$ROOT/.build/apple/Intermediates.noindex/masko.build/Release/masko.build/DerivedSources/resource_bundle_accessor.swift"
-  if [ -f "$accessor" ]; then
-    sed -i '' 's/Bundle.main.bundleURL/Bundle.main.resourceURL!/' "$accessor"
-    swift_release_build
-  fi
+  PRODUCTS="$(cd "$ROOT" && swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+  # Older SwiftPM's Bundle.module looks only beside the .app root; the bundle
+  # lives in Contents/Resources, so point the accessor there and build again.
+  # Newer SwiftPM already looks in resourceURL first.
+  local accessor
+  for accessor in "$PRODUCTS"/../../Intermediates.noindex/masko.build/Release/masko*.build/DerivedSources/resource_bundle_accessor.swift; do
+    if [ -f "$accessor" ] && ! grep -q "Bundle.main.resourceURL" "$accessor"; then
+      sed -i '' 's/Bundle.main.bundleURL/Bundle.main.resourceURL!/' "$accessor"
+      swift_release_build
+    fi
+  done
 
   rm -rf "$RELEASE_APP"
   mkdir -p "$RELEASE_APP/Contents/MacOS" "$RELEASE_APP/Contents/Resources/Fonts" "$RELEASE_APP/Contents/Frameworks"
@@ -83,7 +89,8 @@ cmd_build() {
   cp "$PRODUCTS/hook-sender" "$RELEASE_APP/Contents/MacOS/hook-sender"
   cp "$PRODUCTS/masko-agent-mcp" "$RELEASE_APP/Contents/MacOS/masko-agent-mcp"
   for binary in "$RELEASE_APP/Contents/MacOS/$EXECUTABLE" "$RELEASE_APP/Contents/MacOS/hook-sender" "$RELEASE_APP/Contents/MacOS/masko-agent-mcp"; do
-    lipo "$binary" -verify_arch arm64 x86_64 >/dev/null || {
+    # One architecture per check: newer lipo refuses two after -verify_arch.
+    { lipo "$binary" -verify_arch arm64 && lipo "$binary" -verify_arch x86_64; } >/dev/null || {
       echo "Release binary is not universal: $binary" >&2
       exit 1
     }
