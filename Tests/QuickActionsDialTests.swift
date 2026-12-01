@@ -31,7 +31,7 @@ final class QuickActionsDialTests: XCTestCase {
     func testTheFirstLevelHoldsTheFiveActions() {
         XCTAssertEqual(
             appStore.buildAppMenuItems(),
-            [.sessions, .connectMenu, .changeMascot, .snoozeMenu, .sizeMenu]
+            [.sessions, .connectMenu, .changeMascot, .snoozeMenu, .settingsMenu]
         )
     }
 
@@ -56,10 +56,25 @@ final class QuickActionsDialTests: XCTestCase {
         XCTAssertFalse(appStore.appMenuStore.isActive)
     }
 
+    func testSettingsOpensSizeMuteHideYourOwnMascotAndQuit() {
+        appStore.appMenuStore.onOpenRequest?(.doubleTap)
+
+        appStore.appMenuStore.tapConfirm(index: 4)
+
+        let level = appStore.appMenuStore.items
+        XCTAssertEqual(level.first, .back)
+        XCTAssertEqual(level[1], .sizeMenu)
+        XCTAssertTrue(level.contains(.hideMascot))
+        XCTAssertTrue(level.contains(.ownMascot))
+        XCTAssertEqual(level.last, .quit)
+        XCTAssertLessThanOrEqual(level.count, 7)
+    }
+
     func testSizeOpensItsLevelOnTheCurrentSize() {
         appStore.appMenuStore.onOpenRequest?(.doubleTap)
 
         appStore.appMenuStore.tapConfirm(index: 4)
+        appStore.appMenuStore.tapConfirm(index: 1)
 
         XCTAssertEqual(
             appStore.appMenuStore.items,
@@ -71,6 +86,7 @@ final class QuickActionsDialTests: XCTestCase {
     func testAPresetSizeEndsTheSizeLevelAndClosesTheDial() {
         appStore.appMenuStore.onOpenRequest?(.doubleTap)
         appStore.appMenuStore.tapConfirm(index: 4)
+        appStore.appMenuStore.tapConfirm(index: 1)
 
         let level = appStore.appMenuStore.items
         XCTAssertEqual(level.last, .size(.huge, isCurrent: false))

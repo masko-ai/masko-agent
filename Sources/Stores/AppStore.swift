@@ -61,6 +61,9 @@ final class AppStore {
     /// The overlay, set by the app shell when it connects the overlay. The
     /// quick actions snooze, resize and change the mascot through it.
     @ObservationIgnored weak var overlayManager: OverlayManager?
+    /// The first-launch tour while it plays. Observed, so the menu bar
+    /// offers Skip while it runs and Replay after.
+    var firstLaunchTour: FirstLaunchTour?
 
     // System app instances — registered in init, started in start().
     private var maskoCoreApp: MaskoCoreSystemApp!
@@ -682,7 +685,7 @@ final class AppStore {
 
     /// The quick actions: Agents, Connect, Change mascot, Snooze and Size.
     func buildAppMenuItems() -> [AppMenuItem] {
-        [.sessions, .connectMenu, .changeMascot, .snoozeMenu, .sizeMenu]
+        [.sessions, .connectMenu, .changeMascot, .snoozeMenu, .settingsMenu]
     }
 
     /// The mascots Change mascot offers: the one on the desk first, then
@@ -893,6 +896,7 @@ final class AppStore {
     @discardableResult
     func toggleAgentConnectionFromDial(_ target: AgentConnectionTarget) async -> AgentConnectionOutcome {
         let outcome = await toggleAgentConnection(target)
+        firstLaunchTour?.agentConnectionFinished(outcome)
         control.notificationChannel.showToast(
             title: outcome.toastTitle(for: target),
             body: outcome.toastBody,
@@ -1177,6 +1181,27 @@ final class AppStore {
         case let .size(size, _):
             overlayManager?.stopMascotResizeMode()
             overlayManager?.currentSizePixels = size.rawValue
+        case .settingsMenu:
+            appMenuStore.push(
+                items: AppMenuItem.settingsLevel(
+                    isMuted: SoundPreference.shared.isMuted,
+                    canReplayTour: canReplayFirstLaunchTour
+                ),
+                selectedIndex: 1
+            )
+        case let .mute(isMuted):
+            SoundPreference.shared.isMuted = !isMuted
+            AnalyticsService.shared.track(.soundMuteChanged, properties: ["muted": !isMuted, "source": "dial"])
+        case .hideMascot:
+            if let overlayManager, overlayManager.isOverlayEnabled {
+                toggleMascotOverlay(overlayManager, source: "dial")
+            }
+        case .replayTour:
+            replayFirstLaunchTour()
+        case .ownMascot:
+            NSWorkspace.shared.open(FirstLaunchTour.connectPage)
+        case .quit:
+            AppDelegate.quit(.menuBar)
         case .back:
             appMenuStore.pop()
         }
@@ -1329,7 +1354,7 @@ final class AppStore {
         }
     }
 
-    private func openAppMenu(trigger: AppMenuOpenTrigger) {
+    func openAppMenu(trigger: AppMenuOpenTrigger) {
         // Snapshot how many toasts/cards are about to be hidden behind the menu
         // so the menu can show a small "N waiting" badge.
         let surface = control.interactionSurface
@@ -1352,7 +1377,7 @@ final class AppStore {
 
     /// Close the app menu. The next arbiter decision selects whichever visible
     /// surface owns semantic commands.
-    private func closeAppMenu() {
+    func closeAppMenu() {
         appMenuStore.close()
         // Drop the menu overlay; the arbiter can select any still-present
         // participant that was suppressed behind it.

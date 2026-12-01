@@ -20,6 +20,7 @@ extension AppStore {
         setActiveMascotId(mascot.id)
         overlayManager.showOverlayWithConfig(mascot.config, reason: reason)
         syncActiveMascotIdentity(fromVisibleConfig: overlayManager.currentConfig)
+        startFirstLaunchTourIfNeeded(config: mascot.config, overlayManager: overlayManager)
     }
 
     /// Shows the mascot picked with Use while startup ran, unless startup

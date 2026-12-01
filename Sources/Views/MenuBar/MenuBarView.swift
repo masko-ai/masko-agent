@@ -2,8 +2,9 @@ import SwiftUI
 import AppKit
 
 /// The menu bar menu, a native macOS menu: Show mascot, Mute, Open at
-/// login, Share anonymous usage, Connect agents, Check for updates (Update
-/// to a version while one waits) and Quit, plus "Allow keyboard shortcuts"
+/// login, Share anonymous usage, Skip or Replay the tour, the masko.ai and
+/// GitHub links, Connect agents, Check for updates (Update to a version
+/// while one waits) and Quit, plus "Allow keyboard shortcuts"
 /// while macOS has not granted Accessibility. Every other action lives in
 /// the quick actions dial around the mascot (double tap, or a right-click
 /// on it).
@@ -42,6 +43,15 @@ struct MenuBarView: View {
                 appStore.hotkeyManager.requestAccessibilityPermission()
             }
         }
+
+        if appStore.firstLaunchTour != nil {
+            Button("Skip the tour") { appStore.firstLaunchTour?.skip() }
+        } else if appStore.canReplayFirstLaunchTour {
+            Button("Replay the tour") { appStore.replayFirstLaunchTour() }
+        }
+        // The two links the tour ends on, always here.
+        Button("Make your own mascot…") { NSWorkspace.shared.open(FirstLaunchTour.connectPage) }
+        Button("Masko Agent on GitHub…") { NSWorkspace.shared.open(FirstLaunchTour.githubPage) }
 
         Divider()
 

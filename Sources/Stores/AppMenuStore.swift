@@ -4,8 +4,8 @@ import Foundation
 
 /// One chip of the quick actions dial, the single place for the mascot's
 /// actions. The dial opens on Agents, Connect, Change mascot, Snooze and
-/// Size. Connect, Change mascot, Snooze and Size open a level of their own
-/// (`opensLevel`), with Back to return.
+/// Settings. Connect, Change mascot, Snooze, Settings and Size (in
+/// Settings) open a level of their own (`opensLevel`), with Back to return.
 enum AppMenuItem: Identifiable, Equatable {
     /// The agents running on this Mac, in the session list next to the mascot.
     case sessions
@@ -22,6 +22,19 @@ enum AppMenuItem: Identifiable, Equatable {
     case snoozeMenu
     /// Opens the mascot sizes.
     case sizeMenu
+    /// Opens Settings: Size, Mute, Hide, Replay the tour, your own mascot
+    /// and Quit.
+    case settingsMenu
+    /// Mutes or unmutes the mascot; `isMuted` is the state now.
+    case mute(isMuted: Bool)
+    /// Turns the mascot off until it is shown again from the menu bar.
+    case hideMascot
+    /// Plays the first-launch tour again.
+    case replayTour
+    /// Opens masko.ai to make your own mascot with the Masko connector.
+    case ownMascot
+    /// Quits Masko Agent.
+    case quit
     /// One mascot on this Mac; picking it puts it on the desk.
     case mascot(id: UUID, name: String, thumbnailURL: URL?, isActive: Bool)
     /// The next page of mascots, when they do not fit on one level.
@@ -53,6 +66,12 @@ enum AppMenuItem: Identifiable, Equatable {
         case .changeMascot: return "builtin:changeMascot"
         case .snoozeMenu: return "builtin:snoozeMenu"
         case .sizeMenu: return "builtin:sizeMenu"
+        case .settingsMenu: return "builtin:settingsMenu"
+        case .mute: return "settings:mute"
+        case .hideMascot: return "settings:hide"
+        case .replayTour: return "settings:replayTour"
+        case .ownMascot: return "settings:ownMascot"
+        case .quit: return "settings:quit"
         case let .mascot(id, _, _, _): return "mascot:\(id.uuidString)"
         case let .moreMascots(page): return "mascots:more:\(page)"
         case let .snooze(minutes): return "snooze:\(minutes)"
@@ -71,6 +90,12 @@ enum AppMenuItem: Identifiable, Equatable {
         case .changeMascot: return "Change mascot"
         case .snoozeMenu: return "Snooze"
         case .sizeMenu: return "Size"
+        case .settingsMenu: return "Settings"
+        case let .mute(isMuted): return isMuted ? "Unmute" : "Mute"
+        case .hideMascot: return "Hide"
+        case .replayTour: return "Replay the tour"
+        case .ownMascot: return "Make your own mascot"
+        case .quit: return "Quit"
         case let .mascot(_, name, _, _): return name
         case .moreMascots: return "More mascots"
         case let .snooze(minutes): return Self.snoozeTitle(minutes: minutes)
@@ -99,6 +124,12 @@ enum AppMenuItem: Identifiable, Equatable {
         case .changeMascot: return .symbol("person.2.fill")
         case .snoozeMenu: return .symbol("moon.zzz.fill")
         case .sizeMenu: return .symbol("arrow.up.left.and.arrow.down.right")
+        case .settingsMenu: return .symbol("gearshape.fill")
+        case let .mute(isMuted): return .symbol(isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
+        case .hideMascot: return .symbol("eye.slash.fill")
+        case .replayTour: return .symbol("play.fill")
+        case .ownMascot: return .symbol("sparkles")
+        case .quit: return .symbol("power")
         case let .mascot(_, name, thumbnailURL, _):
             return .thumbnail(thumbnailURL, fallback: String(name.prefix(1)).uppercased())
         case .moreMascots: return .symbol("ellipsis")
@@ -121,14 +152,15 @@ enum AppMenuItem: Identifiable, Equatable {
     /// acting and closing it.
     var opensLevel: Bool {
         switch self {
-        case .connectMenu, .moreAgents, .changeMascot, .snoozeMenu, .sizeMenu, .moreMascots, .back: return true
-        case .sessions, .agent, .mascot, .snooze, .size: return false
+        case .connectMenu, .moreAgents, .changeMascot, .snoozeMenu, .sizeMenu, .settingsMenu, .moreMascots, .back: return true
+        case .sessions, .agent, .mascot, .snooze, .size, .mute, .hideMascot, .replayTour, .ownMascot, .quit: return false
         }
     }
 
     var analyticsKind: String {
         switch self {
-        case .sessions, .connectMenu, .changeMascot, .snoozeMenu, .sizeMenu, .back: return "builtin"
+        case .sessions, .connectMenu, .changeMascot, .snoozeMenu, .sizeMenu, .settingsMenu, .back: return "builtin"
+        case .mute, .hideMascot, .replayTour, .ownMascot, .quit: return "settings"
         case .agent, .moreAgents: return "agent"
         case .mascot, .moreMascots: return "mascot"
         case .snooze: return "snooze"
@@ -145,6 +177,12 @@ enum AppMenuItem: Identifiable, Equatable {
         case .changeMascot: return "change_mascot"
         case .snoozeMenu: return "snooze_menu"
         case .sizeMenu: return "size_menu"
+        case .settingsMenu: return "settings_menu"
+        case let .mute(isMuted): return isMuted ? "unmute" : "mute"
+        case .hideMascot: return "hide_mascot"
+        case .replayTour: return "replay_tour"
+        case .ownMascot: return "own_mascot"
+        case .quit: return "quit"
         case .mascot: return "use_mascot"
         case .moreMascots: return "more_mascots"
         case let .snooze(minutes): return minutes == 0 ? "snooze_indefinite" : "snooze_\(minutes)m"
@@ -241,6 +279,14 @@ enum AppMenuItem: Identifiable, Equatable {
     }
 
     /// Back, then the snooze lengths; the first length is selected.
+    /// Settings: Back, Size, Mute, Hide, Replay the tour (when the mascot
+    /// has one), your own mascot and Quit. Seven chips at most, like Connect.
+    static func settingsLevel(isMuted: Bool, canReplayTour: Bool) -> [AppMenuItem] {
+        [.back, .sizeMenu, .mute(isMuted: isMuted), .hideMascot]
+            + (canReplayTour ? [.replayTour] : [])
+            + [.ownMascot, .quit]
+    }
+
     static func snoozeLevel() -> [AppMenuItem] {
         [.back] + snoozeMinutes.map { .snooze(minutes: $0) }
     }
@@ -329,6 +375,9 @@ final class AppMenuStore {
     /// The pointer is over the open dial: someone reading the choices is not
     /// idle, so the dial never closes by itself then.
     private(set) var isPointerInside = false
+    /// The first-launch tour is showing the dial: it never closes by itself
+    /// then, as while the pointer is over it.
+    var isGuided = false
 
     func setPointerInside(_ inside: Bool) {
         isPointerInside = inside
@@ -525,7 +574,7 @@ final class AppMenuStore {
                 let next: TimeInterval? = await MainActor.run {
                     guard let self, self.isActive else { return nil }
                     // Someone reading the dial is not idle: look again later.
-                    guard !self.isPointerInside else { return IdleAutoDismiss.delay }
+                    guard !self.isPointerInside, !self.isGuided else { return IdleAutoDismiss.delay }
                     if let left = IdleAutoDismiss.remaining(since: self.lastInteractionAt, now: Date()) {
                         return left
                     }

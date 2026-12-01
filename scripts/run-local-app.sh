@@ -171,6 +171,9 @@ fi
 if [ "${MASKO_TRAFFIC_CAPTURE:-0}" = "1" ]; then
   OPEN_ARGS+=(--env "MASKO_TRAFFIC_CAPTURE=1")
 fi
+if [ -n "${MASKO_AGENT_TOUR:-}" ]; then
+  OPEN_ARGS+=(--env "MASKO_AGENT_TOUR=$MASKO_AGENT_TOUR")
+fi
 open "${OPEN_ARGS[@]}" "$APP"
 echo "Launched $APP"
 echo "stdout log: $STDOUT_LOG"

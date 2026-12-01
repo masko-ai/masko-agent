@@ -1158,6 +1158,18 @@ extension OverlayManager: MascotLaunchSurface {
         return currentRuntime
     }
 
+    /// The mascot window's frame on screen, for things placed beside it.
+    var mascotPanelFrame: NSRect? { panel?.frame }
+
+    /// The mascot window, for pieces that must move and change Space with it.
+    var mascotWindow: NSWindow? { panel }
+
+    /// Hides the mascot window without closing it, so an entrance clip can
+    /// start on an empty screen.
+    func setMascotWindowAlpha(_ alpha: CGFloat) {
+        panel?.alphaValue = alpha
+    }
+
     var currentMascotName: String? {
         guard currentRuntime != nil else { return nil }
         return currentConfig?.name
