@@ -120,6 +120,14 @@ struct MaskoAnimationEdge: Codable, Identifiable {
     /// A signed link to the clip's whole motion: where each part is over
     /// time (`include=motion`). Read on demand, for pointing.
     var motionUrl: String? = nil
+    /// What a talking clip says, line by line, in seconds from its start.
+    var captions: [Caption]? = nil
+
+    struct Caption: Codable, Equatable {
+        let text: String
+        let start: Double
+        let end: Double
+    }
 
     /// How the window moves while this clip plays: the canvas's own
     /// movement, else, for a clip that walks in place, its `travel`, so the
