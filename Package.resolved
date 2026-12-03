@@ -1,5 +1,5 @@
 {
-  "originHash" : "7e910c30c4787a91f648b0c73b46c46fb297c213ba0f0ca5fd3b30242f7245ec",
+  "originHash" : "3b105159dfd8c2c736123461510ba72783bab9aa677306cefd5e73941824978e",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/masko-ai/masko-player",
       "state" : {
-        "revision" : "55befb0185110ca8e9e844596c972494c24e35ff",
-        "version" : "0.1.23"
+        "revision" : "a6420a7b3b7c6d824ee904d30424f9e4d4a1c8b7",
+        "version" : "0.1.24"
       }
     },
     {

@@ -190,7 +190,7 @@ final class MascotLibraryPropertyTests: PropertySuite {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("prop-cache-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
             let downloader = CountingDownloader(statuses: [input.firstStatus, 200])
-            let cache = VideoCache(cacheDir: directory, downloader: downloader, validateVideo: { _ in true }, waitBeforePreloadRetry: { _ in })
+            let cache = VideoCache(cacheDir: directory, downloader: downloader, validateVideo: { _ in true })
             let config = MascotFixtures.config(name: "Shared\(UUID().uuidString.prefix(4))")
             let results = await withTaskGroup(of: VideoCache.InitialLoopPreloadResult.self) { group in
                 for _ in 0..<input.callers { group.addTask { await cache.preloadInitialLoop(in: config) } }

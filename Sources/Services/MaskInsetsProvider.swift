@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import MaskoPlayer
 
 /// Measures where a clip's visible body sits in its frame and caches the
 /// result in memory and on disk, keyed by the clip's stable cache key.
@@ -93,9 +94,20 @@ actor MaskInsetsProvider {
 
     // MARK: - Detection
 
-    /// Scans a few frames of an HEVC+alpha clip for the bounding box of its
-    /// opaque pixels, as fractions of the frame so the result fits any panel size.
+    /// Scans a few frames of a clip for the bounding box of its opaque
+    /// pixels, as fractions of the frame so the result fits any panel size:
+    /// a stacked AV1 clip with the player's decoder, else an HEVC+alpha clip
+    /// with AVFoundation.
     private static func detectInsets(url: URL) async -> NormalizedMaskInsets {
+        if url.pathExtension.lowercased() == "mp4" {
+            guard let body = await MaskoClipBody.measure(url) else { return .zero }
+            return NormalizedMaskInsets(
+                top: body.minY,
+                bottom: 1 - body.maxY,
+                left: body.minX,
+                right: 1 - body.maxX
+            )
+        }
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true

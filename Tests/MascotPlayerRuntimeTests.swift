@@ -236,8 +236,11 @@ final class MascotPlayerRuntimeTests: XCTestCase {
         XCTAssertTrue(fixture.runtime.prepared.isSameRelease(as: candidate))
         fixture.runtime.adoptLinks(of: candidate)
 
-        // The cache paths do not change with a signed link's query.
-        XCTAssertEqual(fixture.player.updatedDeliveries.count, 0)
+        // The clips' cache paths do not change with a signed link's query;
+        // pose pictures keep Masko's links, so the player gets the new ones.
+        XCTAssertEqual(fixture.player.updatedDeliveries.count, 1)
+        let update = String(decoding: try XCTUnwrap(fixture.player.updatedDeliveries.first), as: UTF8.self)
+        XCTAssertTrue(update.contains("idle.png?sig=v2"), update)
     }
 
     // MARK: - Fixture

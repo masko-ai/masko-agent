@@ -15,7 +15,6 @@ final class VideoCache: Sendable {
     private let validateVideo: @Sendable (URL) async -> Bool
     private let validateImage: @Sendable (URL) async -> Bool
     private let validateSound: @Sendable (URL) async -> Bool
-    private let waitBeforePreloadRetry: @Sendable (_ delayNanoseconds: UInt64) async throws -> Void
     private let validatedCacheKeys = ValidatedVideoCacheKeys()
 
     private convenience init() {
@@ -35,10 +34,7 @@ final class VideoCache: Sendable {
         validateVideo: @escaping @Sendable (URL) async -> Bool,
         validateImage: @escaping @Sendable (URL) async -> Bool = { await VideoCache.validateStillImage($0) },
         validateSound: @escaping @Sendable (URL) async -> Bool = { await VideoCache.validatePlayableSound($0) },
-        coordinator: VideoDownloadCoordinator = VideoDownloadCoordinator(),
-        waitBeforePreloadRetry: @escaping @Sendable (UInt64) async throws -> Void = {
-            try await Task.sleep(nanoseconds: $0)
-        }
+        coordinator: VideoDownloadCoordinator = VideoDownloadCoordinator()
     ) {
         self.cacheDir = cacheDir
         self.downloader = downloader
@@ -46,7 +42,6 @@ final class VideoCache: Sendable {
         self.validateImage = validateImage
         self.validateSound = validateSound
         self.coordinator = coordinator
-        self.waitBeforePreloadRetry = waitBeforePreloadRetry
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     }
 
@@ -123,55 +118,21 @@ final class VideoCache: Sendable {
 
     // MARK: - Tiered preload + credential refresh
 
-    /// Download HEVC videos from config in priority order (P0, P1, P2 stay
-    /// strictly ordered). The caller owns the task lifetime so changing or
-    /// removing the active mascot can cancel all queued work from the
-    /// superseded config; marketplace callers run it detached so installation
-    /// does not wait for the complete graph.
-    ///
-    /// Runs one ordered pass across the graph before retrying transient
-    /// failures, so one offline asset cannot keep the rest of the mascot from
-    /// warming. With a `marketplaceSlug`, expired credentials make one call to
-    /// the server to re-sign the config and retry the failed URLs together.
+    /// Downloads the files the player plays for a mascot in the background
+    /// (its clips, AV1 when they have one, and its sounds), so it shows at
+    /// once when chosen. Never HEVC copies of AV1 clips or pose pictures.
+    /// The caller owns the task lifetime, so changing or removing the active
+    /// mascot can cancel the queued work. Expired links are renewed when the
+    /// mascot launches (`MascotDeliveryPreparer`).
     func preload(config: MaskoAnimationConfig, marketplaceSlug: String? = nil) async {
-        let classified = classifyEdges(config: config)
-        let (p0, p1, p2) = dedupeTiers(classified)
-        var retryable: [MascotMediaPreparationRequest] = []
-        var expiredCredentials = Set<URL>()
-        var hasTerminalFailure = false
-
-        for (index, edges) in [p0, p1, p2].enumerated() {
-            guard !Task.isCancelled else { return }
-            let requests = warmupRequests(edges: edges, config: config)
-            let result = await preloadBatch(
-                requests,
-                priority: index == 0 && marketplaceSlug != nil ? .foreground : .background
-            )
-            hasTerminalFailure = hasTerminalFailure || result.failed
-            expiredCredentials.formUnion(result.expiredCredentials)
-
-            let retryableKeys = Set(result.retryableFailures.map(Self.cacheKey(for:)))
-            retryable.append(contentsOf: requests.filter { retryableKeys.contains($0.cacheKey) })
-        }
-
-        let retryResult = await retryWarmup(retryable)
-        hasTerminalFailure = hasTerminalFailure || retryResult.failed
-        expiredCredentials.formUnion(retryResult.expiredCredentials)
-        if !expiredCredentials.isEmpty {
-            if let marketplaceSlug {
-                await refreshAndRetry(
-                    slug: marketplaceSlug,
-                    failedUrls: expiredCredentials
-                )
-            } else {
-                hasTerminalFailure = true
-            }
-        }
+        let files = await MainActor.run { MascotPlayableDelivery.resolve(config).document.mediaFiles }
         guard !Task.isCancelled else { return }
-        if hasTerminalFailure {
-            print("[masko-agent] VideoCache: preload incomplete due to non-retryable media")
-        } else {
+        let outcome = await downloadMascotMedia(files, priority: .background)
+        guard !outcome.cancelled, !Task.isCancelled else { return }
+        if outcome.expired.isEmpty && outcome.failed.isEmpty {
             print("[masko-agent] VideoCache: preload complete")
+        } else {
+            print("[masko-agent] VideoCache: preload incomplete (\(outcome.expired.count) expired, \(outcome.failed.count) failed)")
         }
     }
 
@@ -187,288 +148,26 @@ final class VideoCache: Sendable {
         in config: MaskoAnimationConfig,
         progress: @escaping @Sendable (VideoPreparationProgress) -> Void = { _ in }
     ) async -> InitialLoopPreloadResult {
-        guard let edge = config.canonicalInitialLoopEdge,
-              let hevc = edge.videos.hevc,
-              let url = URL(string: hevc) else {
-            return .missingInitialLoop
+        // The clip the player plays first: AV1 when the release has it.
+        let link: URL? = await MainActor.run {
+            guard let edge = config.canonicalInitialLoopEdge else { return nil }
+            return MascotPlayableDelivery.resolve(config).document.clipLink(edgeId: edge.id)
         }
-
-        if await validatedCachedURL(for: url) != nil {
+        guard let link else { return .missingInitialLoop }
+        switch await coordinatedDownload(link, priority: .foreground, progress: progress) {
+        case .cached:
             progress(.ready(cacheHit: true))
             return .cached
-        }
-
-        let result = await downloadAndDetectExpiredCredentials(
-            urls: [url],
-            priority: .foreground,
-            progress: progress
-        )
-        if result.hasExpiredCredentials {
+        case .downloaded:
+            return .downloaded
+        case .expiredCredentials:
             return .forbidden
+        case .retryableFailure, .failed, .cancelled:
+            return .failed
         }
-
-        guard await validatedCachedURL(for: url) != nil else { return .failed }
-        return .downloaded
-    }
-
-    private func classifyEdges(
-        config: MaskoAnimationConfig
-    ) -> ([MaskoAnimationEdge], [MaskoAnimationEdge], [MaskoAnimationEdge]) {
-        let initialId = config.initialNode
-        var p0: [MaskoAnimationEdge] = []
-        var p1: [MaskoAnimationEdge] = []
-        var p2: [MaskoAnimationEdge] = []
-
-        for edge in config.edges {
-            if edge.source == initialId && edge.isLoop {
-                p0.append(edge)
-            } else if edge.source == initialId || edge.isLoop {
-                p1.append(edge)
-            } else {
-                p2.append(edge)
-            }
-        }
-
-        // Stable, auditable ordering within P1/P2: priority first, then edge ID.
-        let ordered: (MaskoAnimationEdge, MaskoAnimationEdge) -> Bool = { lhs, rhs in
-            let lhsPriority = lhs.priority ?? 0
-            let rhsPriority = rhs.priority ?? 0
-            return lhsPriority == rhsPriority ? lhs.id < rhs.id : lhsPriority > rhsPriority
-        }
-        p1.sort(by: ordered)
-        p2.sort(by: ordered)
-
-        return (p0, p1, p2)
-    }
-
-    private func dedupeTiers(
-        _ tiers: ([MaskoAnimationEdge], [MaskoAnimationEdge], [MaskoAnimationEdge])
-    ) -> ([MaskoAnimationEdge], [MaskoAnimationEdge], [MaskoAnimationEdge]) {
-        var seen = Set<String>()
-        func unique(_ edges: [MaskoAnimationEdge]) -> [MaskoAnimationEdge] {
-            edges.filter { edge in
-                guard let hevc = edge.videos.hevc,
-                      let url = URL(string: hevc) else {
-                    return false
-                }
-                return seen.insert(Self.cacheKey(for: url)).inserted
-            }
-        }
-        return (unique(tiers.0), unique(tiers.1), unique(tiers.2))
     }
 
     // MARK: - Download helpers
-
-    private struct BatchResult {
-        var expiredCredentials: Set<URL> = []
-        var retryableFailures: Set<URL> = []
-        var failed = false
-        var cancelled = false
-        var hasExpiredCredentials: Bool { !expiredCredentials.isEmpty }
-    }
-
-    private struct BatchItem: Sendable {
-        let url: URL
-        let outcome: CoordinatedVideoDownloadOutcome
-    }
-
-    /// Download a batch. Returns URLs whose signed credentials expired so the
-    /// caller can trigger one refresh for the whole failure cluster.
-    private func downloadAndDetectExpiredCredentials(
-        urls: [URL],
-        priority: VideoDownloadPriority,
-        operationIDs: [String: String] = [:],
-        progress: @escaping @Sendable (VideoPreparationProgress) -> Void = { _ in }
-    ) async -> BatchResult {
-        var uncached: [URL] = []
-        var seen = Set<String>()
-        for url in urls {
-            let key = Self.cacheKey(for: url)
-            guard seen.insert(key).inserted else { continue }
-            if await validatedCachedURL(for: url) != nil {
-                Self.logCacheEvent(
-                    "cache_hit",
-                    key: key,
-                    operationID: operationIDs[key] ?? UUID().uuidString,
-                    priority: priority,
-                    details: ["cache_hit": .bool(true)]
-                )
-            } else {
-                uncached.append(url)
-            }
-        }
-        guard !uncached.isEmpty else {
-            progress(.ready(cacheHit: true))
-            return BatchResult()
-        }
-
-        #if DEBUG
-        let start = CFAbsoluteTimeGetCurrent()
-        #endif
-
-        let reportsSingleDownload = uncached.count == 1
-        let itemProgress: @Sendable (VideoPreparationProgress) -> Void
-        if reportsSingleDownload {
-            itemProgress = progress
-        } else {
-            itemProgress = { _ in }
-        }
-        let result = await withTaskGroup(of: BatchItem.self) { group -> BatchResult in
-            for url in uncached {
-                group.addTask { [self, itemProgress] in
-                    let outcome = await coordinatedDownload(
-                        url,
-                        priority: priority,
-                        operationID: operationIDs[Self.cacheKey(for: url)] ?? UUID().uuidString,
-                        progress: itemProgress
-                    )
-                    return BatchItem(url: url, outcome: outcome)
-                }
-            }
-            var result = BatchResult()
-            for await item in group {
-                if case .expiredCredentials = item.outcome {
-                    result.expiredCredentials.insert(item.url)
-                } else if case .retryableFailure = item.outcome {
-                    result.retryableFailures.insert(item.url)
-                } else if case .failed = item.outcome {
-                    result.failed = true
-                } else if case .cancelled = item.outcome {
-                    result.cancelled = true
-                }
-            }
-            return result
-        }
-
-        if result.cancelled || Task.isCancelled {
-            return result
-        } else if result.hasExpiredCredentials || result.failed || !result.retryableFailures.isEmpty {
-            progress(.failed)
-        } else {
-            progress(.ready(cacheHit: false))
-        }
-
-        #if DEBUG
-        let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
-        await MainActor.run {
-            PerfMonitor.shared.recordDuration(.videoCacheBatchPreparation, elapsed: elapsed, threshold: 250)
-        }
-        #endif
-
-        return result
-    }
-
-    /// Retry transient failures after every priority tier had its first pass.
-    /// Foreground playback can still join or promote any queued retry.
-    private func retryWarmup(
-        _ requests: [MascotMediaPreparationRequest]
-    ) async -> BatchResult {
-        var pending = requests
-        var retryRound = 0
-        var terminalResult = BatchResult()
-
-        while !pending.isEmpty, !Task.isCancelled {
-            retryRound += 1
-            let delaySeconds = min(30, 1 << min(retryRound, 5))
-            let delayNanoseconds = UInt64(delaySeconds) * 1_000_000_000
-            for request in pending {
-                Self.logCacheEvent(
-                    "warmup_retry_scheduled",
-                    key: request.cacheKey,
-                    operationID: request.id,
-                    priority: .background,
-                    reason: "retryable_background_failure",
-                    details: [
-                        "purpose": .string(request.purpose.rawValue),
-                        "retry_round": .int(retryRound),
-                        "retry_delay_ms": .int(delaySeconds * 1_000)
-                    ]
-                )
-            }
-            print(
-                "[masko-agent] VideoCache: retrying \(pending.count) warm-up asset(s)" +
-                    " in \(delaySeconds)s (round \(retryRound))"
-            )
-            do {
-                try await waitBeforePreloadRetry(delayNanoseconds)
-            } catch {
-                terminalResult.cancelled = true
-                break
-            }
-
-            let result = await preloadBatch(
-                pending,
-                priority: .background,
-                logRequests: false
-            )
-            terminalResult.expiredCredentials.formUnion(result.expiredCredentials)
-            terminalResult.failed = terminalResult.failed || result.failed
-            terminalResult.cancelled = terminalResult.cancelled || result.cancelled
-            let retryableKeys = Set(result.retryableFailures.map(Self.cacheKey(for:)))
-            pending = pending.filter { retryableKeys.contains($0.cacheKey) }
-        }
-
-        return terminalResult
-    }
-
-    private func preloadBatch(
-        _ requests: [MascotMediaPreparationRequest],
-        priority: VideoDownloadPriority,
-        logRequests: Bool = true
-    ) async -> BatchResult {
-        for request in requests {
-            if logRequests {
-                MascotMediaPreparationTimeline.requested(request)
-            }
-        }
-        let operationIDs = Dictionary(
-            uniqueKeysWithValues: requests.map { ($0.cacheKey, $0.id) }
-        )
-        return await downloadAndDetectExpiredCredentials(
-            urls: requests.map(\.remoteURL),
-            priority: priority,
-            operationIDs: operationIDs
-        )
-    }
-
-    private func warmupRequests(
-        edges: [MaskoAnimationEdge],
-        config: MaskoAnimationConfig
-    ) -> [MascotMediaPreparationRequest] {
-        var seen = Set<String>()
-        return edges.compactMap { edge in
-            guard let hevc = edge.videos.hevc,
-                  let url = URL(string: hevc) else {
-                return nil
-            }
-            let key = Self.cacheKey(for: url)
-            guard seen.insert(key).inserted else { return nil }
-            return MascotMediaPreparationRequest(
-                remoteURL: url,
-                config: config,
-                edge: edge,
-                purpose: .cacheWarmup,
-            )
-        }
-    }
-
-    private func validatedCachedURL(for remoteURL: URL) async -> URL? {
-        let localURL = cacheDir.appendingPathComponent(Self.cacheKey(for: remoteURL))
-        guard FileManager.default.fileExists(atPath: localURL.path) else {
-            return nil
-        }
-        let key = Self.cacheKey(for: remoteURL)
-        if await validatedCacheKeys.contains(key) {
-            return localURL
-        }
-        guard await validateVideo(localURL) else {
-            print("[masko-agent] VideoCache: evicting invalid cached video \(localURL.lastPathComponent)")
-            try? FileManager.default.removeItem(at: localURL)
-            return nil
-        }
-        await validatedCacheKeys.insert(key)
-        return localURL
-    }
 
     private func coordinatedDownload(
         _ url: URL,
@@ -1006,59 +705,6 @@ final class VideoCache: Sendable {
         statusCode == 408 || statusCode == 429 || (500...599).contains(statusCode)
     }
 
-    /// Ask the server for fresh signed URLs, then retry the failed downloads.
-    /// One refresh per failure cluster, with no recursion if the retry also
-    /// reports expired credentials. Distinguishes three failure modes:
-    ///
-    ///   - 402 / 404 from the server → ownership was revoked (refund, creator
-    ///     delisting, org membership lost). Emit a durable inbox entry so the
-    ///     user isn't left with silently-broken animations.
-    ///   - retry still expired after refresh → delivery failure. Ownership was
-    ///     just confirmed, so do not misreport this as revocation.
-    ///   - network / 5xx → transient, silent. Next playback attempt will try
-    ///     again.
-    private func refreshAndRetry(slug: String, failedUrls: Set<URL>) async {
-        print("[masko-agent] VideoCache: expired credentials on \(failedUrls.count) URL(s), refreshing \(slug)")
-        let outcome = await MascotStore.fetchMarketplaceConfigOutcome(slug: slug)
-
-        switch outcome {
-        case .success(let fresh):
-            guard let freshConfig = fresh.playableConfig else { return }
-            // Map each failed URL to a fresh one using cache-key equality —
-            // the key is stable across signature refreshes because it hashes
-            // host+path only.
-            let freshByKey: [String: URL] = Dictionary(
-                uniqueKeysWithValues: freshConfig.edges
-                    .compactMap { $0.videos.hevc }
-                    .compactMap { URL(string: $0) }
-                    .map { (Self.cacheKey(for: $0), $0) }
-            )
-            let retryUrls = failedUrls.compactMap { failed -> URL? in
-                freshByKey[Self.cacheKey(for: failed)]
-            }
-            guard !retryUrls.isEmpty else { return }
-
-            let retryResult = await downloadAndDetectExpiredCredentials(
-                urls: retryUrls,
-                priority: .background
-            )
-            if retryResult.hasExpiredCredentials {
-                // The config endpoint just confirmed ownership. A second
-                // expiry response is a delivery failure, not revocation.
-                print("[masko-agent] VideoCache: credentials still expired after refresh for \(slug)")
-            }
-
-        case .revoked, .notFound, .needsDesktopAuth, .accountMismatch, .tokenExpired, .tokenUsed, .listingReplaced:
-            // Server explicitly says the user doesn't own this listing (or
-            // it's been delisted).
-            // Cached frames keep playing offline; new animations cannot load.
-            print("[masko-agent] VideoCache: access revoked for \(slug) (reason=server-rejected)")
-
-        case .other, .transport:
-            // Transient. The next playback will reattempt the refresh on its next expired-credential response.
-            print("[masko-agent] VideoCache: refresh failed for \(slug) (transient)")
-        }
-    }
 }
 
 /// How far a batch of mascot media is, from per-file download progress.

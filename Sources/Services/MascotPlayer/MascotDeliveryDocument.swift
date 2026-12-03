@@ -248,10 +248,12 @@ struct MascotDeliveryDocument {
 
     // MARK: - Media
 
-    /// Every file the delivery can play on the Mac: each edge's HEVC clips,
-    /// each pose's still picture and each edge sound. The initial pose's
-    /// clips come first, then its other moves and every pose clip, then the
-    /// rest, then pictures and sounds, the order a new mascot needs them.
+    /// Every file the Mac downloads for the delivery: each edge's clip (AV1
+    /// when it has one) and each edge sound. The initial pose's clips come
+    /// first, then its other moves and every pose clip, then the rest, then
+    /// sounds, the order a new mascot needs them. Pose pictures are not
+    /// downloaded: the player only shows one for a pose without a loop, and
+    /// loads it then.
     var mediaFiles: [MascotMediaFile] {
         let initial = initialNode
         var first: [MascotMediaFile] = []
@@ -274,14 +276,8 @@ struct MascotDeliveryDocument {
                 rest.append(MascotMediaFile(url: link, kind: .sound))
             }
         }
-        let stills = nodes.compactMap { node -> MascotMediaFile? in
-            guard let link = (node["transparentThumbnailUrl"] as? String).flatMap(Self.mediaURL) else {
-                return nil
-            }
-            return MascotMediaFile(url: link, kind: .image)
-        }
         var seen = Set<String>()
-        return (first + second + third + stills + rest).filter {
+        return (first + second + third + rest).filter {
             seen.insert(VideoCache.cacheKey(for: $0.url)).inserted
         }
     }
@@ -290,8 +286,8 @@ struct MascotDeliveryDocument {
     /// delivery asked with `formats=av1` carries it alone), else HEVC.
     static let playerVideoKeys = ["av1", "hevc"]
 
-    /// Points every media link at `local(link, kind)`: AV1 and HEVC clips and
-    /// their size variants, stills and sounds. WebM and stacked files are for
+    /// Points every clip and sound link at `local(link, kind)`: AV1 and HEVC
+    /// clips and their size variants, and sounds. WebM and stacked files are for
     /// other platforms; the Apple player never reads them, so they stay as given.
     mutating func localize(_ local: (URL, MascotMediaKind) -> URL) {
         var graph = self.graph
@@ -325,15 +321,16 @@ struct MascotDeliveryDocument {
             }
             graph["edges"] = edges
         }
-        if var nodes = graph["nodes"] as? [[String: Any]] {
-            for index in nodes.indices {
-                if let link = (nodes[index]["transparentThumbnailUrl"] as? String).flatMap(Self.mediaURL) {
-                    nodes[index]["transparentThumbnailUrl"] = local(link, .image).absoluteString
-                }
-            }
-            graph["nodes"] = nodes
-        }
+        // Pose pictures keep Masko's links: they are not downloaded.
         self.graph = graph
+    }
+
+    /// The clip the player plays for an edge: its AV1 file when it has one,
+    /// else its HEVC file.
+    func clipLink(edgeId: String) -> URL? {
+        guard let edge = edges.first(where: { $0["id"] as? String == edgeId }),
+              let videos = edge["videos"] as? [String: Any] else { return nil }
+        return Self.playerVideoKeys.lazy.compactMap { (videos[$0] as? String).flatMap(Self.mediaURL) }.first
     }
 
     /// Takes away the signed-link lease, so the player never asks for fresh

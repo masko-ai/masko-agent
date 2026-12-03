@@ -601,7 +601,7 @@ final class MascotPlayerRuntime {
     /// clicks pass through the empty corners, the feet stand on the ground
     /// and bubbles dock to the body.
     private func updateMask(for edge: MaskoAnimationEdge) {
-        guard let hevc = edge.videos.hevc, let remote = URL(string: hevc) else {
+        guard let remote = prepared.document.clipLink(edgeId: edge.id) else {
             physics?.invalidateMaskInsets()
             onMaskInsetsChanged(nil)
             return
@@ -631,7 +631,7 @@ final class MascotPlayerRuntime {
     // MARK: - Logs
 
     private func publishEdgeStarted(_ edge: MaskoAnimationEdge, isLooping: Bool) {
-        let file = edge.videos.hevc.flatMap(URL.init(string:)).map(cache.localFile(for:))
+        let file = prepared.document.clipLink(edgeId: edge.id).map(cache.localFile(for:))
         MascotPlaybackEvents.publishEdgeStarted(
             edge: edge,
             videoURL: file ?? URL(fileURLWithPath: "/"),
@@ -740,7 +740,7 @@ enum MascotPlayerRuntimeFactory {
         runtime.physics = engine
         runtime.onMaskInsetsChanged = onMaskInsetsChanged
         resolvePlacementAnchor(
-            config: prepared.config,
+            prepared: prepared,
             onPlacementAnchorResolved: onPlacementAnchorResolved
         )
         engine.onCollision = { [weak runtime] report in
@@ -757,12 +757,11 @@ enum MascotPlayerRuntimeFactory {
     /// Active pose masks remain dynamic for hit testing and physics, but never
     /// become layout input for already-visible surfaces.
     static func resolvePlacementAnchor(
-        config: MaskoAnimationConfig,
+        prepared: MascotPreparedDelivery,
         onPlacementAnchorResolved: @escaping MaskInsetsEffect
     ) {
-        guard let edge = config.canonicalInitialLoopEdge,
-              let hevc = edge.videos.hevc,
-              let url = URL(string: hevc) else {
+        guard let edge = prepared.config.canonicalInitialLoopEdge,
+              let url = prepared.document.clipLink(edgeId: edge.id) else {
             onPlacementAnchorResolved(nil)
             return
         }

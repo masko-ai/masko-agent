@@ -11,7 +11,7 @@ let package = Package(
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui.git", from: "2.4.0"),
         .package(url: "https://github.com/PostHog/posthog-ios.git", from: "3.62.0"),
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
-        .package(url: "https://github.com/masko-ai/masko-player", from: "0.1.23")
+        .package(url: "https://github.com/masko-ai/masko-player", from: "0.1.24")
     ],
     targets: [
         .executableTarget(

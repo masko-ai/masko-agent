@@ -7,9 +7,17 @@ final class MascotPlayerRuntimeFactoryTests: XCTestCase {
     func testMasklessInitialLoopResolvesFullPanelPlacementOnce() {
         let config = MascotFixtures.idleOnly(name: "Runtime Mascot")
         var anchors: [MascotPanelHitTestRegion?] = []
+        var document = MascotDeliveryDocument.wrapping(config)
+        document.applyMacUpgrades()
+        let prepared = MascotPlayableDelivery(
+            config: config,
+            document: document,
+            source: nil,
+            mascotKey: "config:\(config.name)"
+        ).prepared()
 
         MascotPlayerRuntimeFactory.resolvePlacementAnchor(
-            config: config,
+            prepared: prepared,
             onPlacementAnchorResolved: { anchors.append($0) }
         )
 

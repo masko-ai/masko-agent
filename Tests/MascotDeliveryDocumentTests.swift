@@ -72,7 +72,7 @@ final class MascotDeliveryDocumentTests: XCTestCase {
         XCTAssertFalse(text.contains("\"instant\""), text)
     }
 
-    func testMediaListsClipsInitialLoopFirstThenStillsAndSounds() throws {
+    func testMediaListsClipsInitialLoopFirstThenSoundsAndNoPictures() throws {
         let document = try XCTUnwrap(MascotDeliveryDocument(data: Data(Self.mediaDelivery.utf8)))
 
         XCTAssertEqual(document.mediaFiles.map { "\($0.kind.rawValue) \($0.url.lastPathComponent)" }, [
@@ -81,7 +81,6 @@ final class MascotDeliveryDocumentTests: XCTestCase {
             "video work-loop.mov",
             "video to-work.mov",
             "video late.mov",
-            "image idle.png",
             "sound ding.mp3"
         ])
     }
@@ -94,7 +93,9 @@ final class MascotDeliveryDocumentTests: XCTestCase {
 
         let text = String(decoding: document.data, as: UTF8.self)
         XCTAssertTrue(text.contains("file:///tmp/masko-cache/idle-loop.mov"))
-        XCTAssertTrue(text.contains("file:///tmp/masko-cache/idle.png"))
+        // Pose pictures are not downloaded: the player loads one when a pose
+        // without a loop shows it.
+        XCTAssertTrue(text.contains("https://cdn.test/idle.png"))
         XCTAssertTrue(text.contains("file:///tmp/masko-cache/ding.mp3"))
         XCTAssertFalse(text.contains("https://cdn.test/idle-loop.mov"))
         // WebM is for browsers; the Apple player never reads it.

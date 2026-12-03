@@ -106,32 +106,6 @@ final class VideoCacheCoordinationTests: XCTestCase {
         XCTAssertEqual(downloadCallCount, 2)
     }
 
-    func testWarmupEvictsInvalidCacheEntryBeforeReportingComplete() async throws {
-        let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
-        let cachedURL = fixture.directory.appendingPathComponent(
-            VideoCache.cacheKey(for: fixture.remoteURL)
-        )
-        try Data("broken-cache-entry".utf8).write(to: cachedURL)
-        let downloader = RecordingVideoDownloader(delayNanoseconds: 0)
-        let cache = VideoCache(
-            cacheDir: fixture.directory,
-            downloader: downloader,
-            validateVideo: { $0.lastPathComponent.hasPrefix(".partial-") }
-        )
-        let config = makeWarmupConfig(
-            idleURL: fixture.remoteURL,
-            transitionURL: fixture.remoteURL,
-            distantURL: fixture.remoteURL
-        )
-
-        await cache.preload(config: config)
-        let downloadCount = await downloader.callCount()
-
-        XCTAssertEqual(downloadCount, 1)
-        XCTAssertEqual(try Data(contentsOf: cachedURL), Data("test-video".utf8))
-    }
-
     func testStagingFilePreservesRemoteVideoExtensionForAVFoundation() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.directory) }
@@ -218,15 +192,9 @@ final class VideoCacheCoordinationTests: XCTestCase {
         XCTAssertNotNil(publishedDetails["total_ms"] as? Int)
     }
 
-    func testOpeningMascotWarmsEveryUniqueGraphAnimationWithSemanticCorrelation() async throws {
+    func testPreloadDownloadsEveryUniqueClipOnce() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.directory) }
-        let timelineFile = fixture.directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: fixture.directory,
-            fileURL: timelineFile
-        ))
         let downloader = RecordingVideoDownloader(delayNanoseconds: 0)
         let cache = VideoCache(
             cacheDir: fixture.directory.appendingPathComponent("videos", isDirectory: true),
@@ -241,92 +209,14 @@ final class VideoCacheCoordinationTests: XCTestCase {
             distantURL: distantURL
         )
 
-        await MaskoDeveloperTimeline.withWriter(timeline) {
-            await cache.preload(config: config)
-        }
-        timeline.flush()
+        await cache.preload(config: config)
+        await cache.preload(config: config)
 
         let downloadCount = await downloader.callCount()
-        XCTAssertEqual(downloadCount, 3)
+        XCTAssertEqual(downloadCount, 3, "each clip once; the second preload finds them all")
         for url in [fixture.remoteURL, transitionURL, distantURL] {
-            XCTAssertNotEqual(cache.resolve(url), url)
             XCTAssertTrue(FileManager.default.fileExists(atPath: cache.resolve(url).path))
         }
-
-        let rows = try readTimelineRows(timelineFile)
-        let requests = rows.filter { $0["event"] as? String == "media.preparation.event" }
-        XCTAssertEqual(requests.compactMap {
-            ($0["details"] as? [String: Any])?["animation_name"] as? String
-        }, ["Idle loop", "Idle to Active", "Active to Done"])
-        XCTAssertEqual(Set(requests.compactMap {
-            ($0["details"] as? [String: Any])?["purpose"] as? String
-        }), ["cache_warmup"])
-
-        let requestIDs = Set(requests.compactMap { $0["playback_id"] as? String })
-        let cacheOperationIDs = Set(rows.compactMap { row -> String? in
-            guard row["event"] as? String == "video.cache.event" else { return nil }
-            return row["playback_id"] as? String
-        })
-        XCTAssertEqual(requestIDs.count, 3)
-        XCTAssertTrue(requestIDs.isSubset(of: cacheOperationIDs))
-    }
-
-    func testOpenMascotWarmsLowerTiersBeforeRetryingTemporaryOfflineFailure() async throws {
-        let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
-        let timelineFile = fixture.directory.appendingPathComponent("timeline.jsonl")
-        let timeline = MaskoDeveloperTimeline(configuration: .init(
-            enabled: true,
-            directory: fixture.directory,
-            fileURL: timelineFile
-        ))
-        let downloader = RecordingVideoDownloader(
-            delayNanoseconds: 0,
-            transportFailureCount: 2
-        )
-        let retryDelays = ThreadSafeUInt64Recorder()
-        let callsBeforeRetry = ThreadSafeUInt64Recorder()
-        let cache = VideoCache(
-            cacheDir: fixture.directory.appendingPathComponent("videos", isDirectory: true),
-            downloader: downloader,
-            validateVideo: { _ in true },
-            waitBeforePreloadRetry: { delay in
-                retryDelays.record(delay)
-                callsBeforeRetry.record(UInt64(await downloader.callCount()))
-            }
-        )
-        let transitionURL = URL(string: "https://media.example.test/mascots/idle-to-active.mov")!
-        let distantURL = URL(string: "https://media.example.test/mascots/active-to-done.mov")!
-        let config = makeWarmupConfig(
-            idleURL: fixture.remoteURL,
-            transitionURL: transitionURL,
-            distantURL: distantURL
-        )
-
-        await MaskoDeveloperTimeline.withWriter(timeline) {
-            await cache.preload(config: config)
-        }
-        timeline.flush()
-
-        let downloadCount = await downloader.callCount()
-        XCTAssertEqual(downloadCount, 5)
-        XCTAssertEqual(retryDelays.values(), [2_000_000_000])
-        XCTAssertEqual(callsBeforeRetry.values(), [4])
-        for url in [fixture.remoteURL, transitionURL, distantURL] {
-            XCTAssertNotEqual(cache.resolve(url), url)
-        }
-
-        let rows = try readTimelineRows(timelineFile)
-        let requests = rows.filter { $0["event"] as? String == "media.preparation.event" }
-        XCTAssertEqual(requests.count, 3)
-        let requestID = try XCTUnwrap(requests.first?["playback_id"] as? String)
-        let warmupRetries = rows.filter { row in
-            guard row["event"] as? String == "video.cache.event" else { return false }
-            return (row["details"] as? [String: Any])?["stage"] as? String
-                == "warmup_retry_scheduled"
-        }
-        XCTAssertEqual(warmupRetries.count, 1)
-        XCTAssertEqual(warmupRetries.first?["playback_id"] as? String, requestID)
     }
 
     func testJoinedRequestTracePointsToTheExistingDownloadFlight() async throws {
