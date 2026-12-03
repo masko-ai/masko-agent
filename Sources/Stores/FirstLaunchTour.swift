@@ -133,12 +133,15 @@ final class FirstLaunchTour {
     }
 
     private func run() async {
-        // The mascot's canvas must be playing before the tour starts.
-        for _ in 0..<200 {
-            if let runtime = overlay?.currentPlayerRuntime,
-               Self.canRun(runtime.prepared.config),
-               runtime.clipClock != nil { break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        // The mascot's canvas must be playing before the tour starts. On a
+        // new Mac its clips download first, which can take minutes.
+        guard await waitForMascot() else {
+            if !skipped {
+                Self.log("the mascot never played")
+                AnalyticsService.shared.track(.tourNotStarted, properties: ["reason": "mascot_not_playing"])
+                store?.firstLaunchTour = nil
+            }
+            return
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
         guard !skipped, let store else { return }
@@ -153,7 +156,12 @@ final class FirstLaunchTour {
         let finished = await followChain()
         overlay?.setMascotWindowAlpha(1)
         closeMenu()
-        guard finished, !skipped else { return }
+        guard !skipped else { return }
+        guard finished else {
+            // It can be replayed from the menu bar, and plays again next launch.
+            store.firstLaunchTour = nil
+            return
+        }
 
         AnalyticsService.shared.track(.tourFinished, properties: progress([:]))
         UserDefaults.standard.set(true, forKey: Self.doneKey)
@@ -163,11 +171,24 @@ final class FirstLaunchTour {
         store.firstLaunchTour = nil
     }
 
+    /// Waits until the mascot's canvas plays, up to 10 minutes. False when
+    /// skipped or it never played.
+    private func waitForMascot() async -> Bool {
+        for _ in 0..<6000 where !skipped {
+            if let runtime = overlay?.currentPlayerRuntime,
+               Self.canRun(runtime.prepared.config),
+               runtime.clipClock != nil { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
+    }
+
     /// Fires the start, then follows every clip the canvas plays until one
     /// lands back on the first pose. False when skipped or it never started.
     private func followChain() async -> Bool {
         guard let store, let config = overlay?.currentPlayerRuntime?.prepared.config else {
             Self.log("no mascot playing")
+            AnalyticsService.shared.track(.tourNotStarted, properties: progress(["reason": "no_mascot"]))
             return false
         }
         let edges = Dictionary(config.edges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -241,7 +262,7 @@ final class FirstLaunchTour {
                 if Date() > startDeadline {
                     store.publishAgentInput(Self.arriveInput, value: false)
                     Self.log("the tour never started")
-                    AnalyticsService.shared.track(.tourNotStarted)
+                    AnalyticsService.shared.track(.tourNotStarted, properties: progress(["reason": "no_tour_clip"]))
                     return false
                 }
                 // A start sent while the mascot finished something else
