@@ -297,7 +297,7 @@ final class DiagnosticsPropertyTests: PropertySuite {
             (agent: g.pick(AgentConnectionTarget.allCases), connected: g.bool(), disconnected: g.bool())
         }) { input in
             let intended = ConnectionDoctor.connectionIntended(input.agent, connected: input.connected, explicitlyDisconnected: input.disconnected)
-            try expectEqual(intended, !input.disconnected && (input.agent == .claudeCode || input.connected), "checked \(input)")
+            try expectEqual(intended, !input.disconnected && input.connected, "checked \(input)")
             try expectEqual(ConnectionDoctor.notConnectedCheck(input.agent).status, .ok, "a not connected agent read as a problem")
         }
     }

@@ -281,14 +281,17 @@ enum HookInstaller {
 
     /// Startup policy for local/prod app launches.
     ///
-    /// Claude Code is the primary desktop integration and should work on a
-    /// fresh app launch unless the user explicitly disconnected it in the
-    /// menu bar's Connect agents. Codex stays opt-in: if its hooks already exist,
-    /// refresh them; if not, JSONL/session monitoring still provides fallback
-    /// coverage without silently enabling a new hook surface.
+    /// Connecting is the person's click, for every agent: a launch never
+    /// connects one. It only refreshes the hooks of agents already
+    /// connected, so they stay current after an app update and a connection
+    /// survives reinstalling the app. Before, Claude Code was connected on
+    /// every launch unless the person had disconnected it, so a new person
+    /// found it connected in the tour's Connect step, clicked it to connect
+    /// it, and disconnected it.
     @discardableResult
     static func syncLaunchHooks() throws -> Bool {
         let targets = launchSyncTargets(
+            claudeRegistered: isRegistered(agent: claude),
             claudeDisabled: isExplicitlyDisabled(agent: claude),
             codexRegistered: isRegistered(agent: codex),
             cursorRegistered: isRegistered(agent: cursor),
@@ -300,18 +303,20 @@ enum HookInstaller {
         return !targets.isEmpty
     }
 
-    /// Which agents the launch sync installs, in order. Pure. Claude unless
-    /// the person disconnected it, Codex and Cursor only when their hooks
-    /// already exist, and every extra Claude account (registry membership is
-    /// the opt-in, so their hooks stay current after app updates).
+    /// Which agents the launch sync refreshes, in order. Pure. Claude, Codex
+    /// and Cursor only when their hooks already exist (and, for Claude, the
+    /// person did not disconnect it), and every extra Claude account
+    /// (registry membership is the opt-in, so their hooks stay current after
+    /// app updates).
     static func launchSyncTargets(
+        claudeRegistered: Bool,
         claudeDisabled: Bool,
         codexRegistered: Bool,
         cursorRegistered: Bool,
         extraClaudeConfigs: [AgentConfig]
     ) -> [AgentConfig] {
         var targets: [AgentConfig] = []
-        if !claudeDisabled { targets.append(claude) }
+        if claudeRegistered, !claudeDisabled { targets.append(claude) }
         if codexRegistered { targets.append(codex) }
         if cursorRegistered { targets.append(cursor) }
         return targets + extraClaudeConfigs

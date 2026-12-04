@@ -152,20 +152,19 @@ final class ConnectionDoctor {
         }
     }
 
-    /// Connecting is opt-in in Masko Agent: only Claude Code is connected
-    /// at launch (unless the person disconnected it), the others only once
-    /// the person connects them from the dial, the menu bar or the local
-    /// MCP. So the doctor checks, and Repair fixes, only these. Before, it
-    /// checked every agent not explicitly disconnected, the Masko for Mac
-    /// rule, so an agent never connected read as a broken connection and
-    /// Repair connected it without asking. Pure.
+    /// Connecting is opt-in in Masko Agent: an agent is connected only once
+    /// the person connects it from the dial, the menu bar or the local MCP,
+    /// Claude Code included. So the doctor checks, and Repair fixes, only
+    /// connected agents. Before, it checked every agent not explicitly
+    /// disconnected, the Masko for Mac rule, so an agent never connected
+    /// read as a broken connection and Repair connected it without asking.
+    /// Pure.
     nonisolated static func connectionIntended(
         _ integration: AgentConnectionTarget,
         connected: Bool,
         explicitlyDisconnected: Bool
     ) -> Bool {
-        if explicitlyDisconnected { return false }
-        return integration == .claudeCode || connected
+        connected && !explicitlyDisconnected
     }
 
     private static func intendedIntegrations() -> [AgentConnectionTarget] {

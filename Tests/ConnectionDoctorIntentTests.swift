@@ -6,13 +6,9 @@ import XCTest
 /// Grok Build and OpenCode, never connected, as broken connections that
 /// "Repair connections" would fix by connecting them.
 final class ConnectionDoctorIntentTests: XCTestCase {
-    func testClaudeCodeIsCheckedUnlessDisconnected() {
-        XCTAssertTrue(ConnectionDoctor.connectionIntended(.claudeCode, connected: false, explicitlyDisconnected: false))
-        XCTAssertFalse(ConnectionDoctor.connectionIntended(.claudeCode, connected: true, explicitlyDisconnected: true))
-    }
-
-    func testOtherAgentsAreCheckedOnlyOnceConnected() {
-        for agent in AgentConnectionTarget.allCases where agent != .claudeCode {
+    /// Claude Code included: Repair never connects it for someone who never did.
+    func testEveryAgentIsCheckedOnlyOnceConnected() {
+        for agent in AgentConnectionTarget.allCases {
             XCTAssertFalse(ConnectionDoctor.connectionIntended(agent, connected: false, explicitlyDisconnected: false), "\(agent)")
             XCTAssertTrue(ConnectionDoctor.connectionIntended(agent, connected: true, explicitlyDisconnected: false), "\(agent)")
             XCTAssertFalse(ConnectionDoctor.connectionIntended(agent, connected: true, explicitlyDisconnected: true), "\(agent)")

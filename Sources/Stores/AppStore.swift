@@ -1427,11 +1427,10 @@ final class AppStore {
             print("[masko-agent] EventBus failed to start: \(error)")
         }
 
-        // Keep launch hooks in sync with the current app. Claude Code is
-        // enabled by default; explicit disconnects are persisted by
-        // HookInstaller and respected here. Capture any error so the
-        // Connection Doctor can surface it instead of it disappearing
-        // into stderr.
+        // Keep the hooks of connected agents in sync with the current app.
+        // A launch never connects an agent: that is the person's click.
+        // Capture any error so the Connection Doctor can surface it
+        // instead of it disappearing into stderr.
         do {
             _ = try HookInstaller.syncLaunchHooks()
             lastHookInstallError = nil

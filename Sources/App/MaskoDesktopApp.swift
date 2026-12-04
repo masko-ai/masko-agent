@@ -43,9 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnalyticsService.shared.start()
         CrashDiagnosticsService.shared.startCurrentRun(sessionId: AnalyticsService.shared.sessionId)
 
-        // Keep launch hooks in sync with the current app. Claude Code is
-        // enabled by default; explicit disconnects are persisted by
-        // HookInstaller and respected here.
+        // Keep the hooks of connected agents in sync with the current app.
+        // A launch never connects an agent: that is the person's click.
         DispatchQueue.global(qos: .utility).async {
             do {
                 if try HookInstaller.syncLaunchHooks() {

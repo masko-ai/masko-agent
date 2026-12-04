@@ -266,25 +266,26 @@ final class HookInstallerPropertyTests: PropertySuite {
     // HOOK-05 (masko-desktop 6d4fb13 and 65fab3b, v0.38.1): launch sync and Repair re-enabled disconnected agents.
     func testLaunchSyncAndRepairOnlyTouchConnectedAgents() {
         forAll(generate: { g in
-            (claudeDisabled: g.bool(), codex: g.bool(), cursor: g.bool(), extras: g.int(0...3),
+            (claude: g.bool(), claudeDisabled: g.bool(), codex: g.bool(), cursor: g.bool(), extras: g.int(0...3),
              doctor: AgentConnectionTarget.allCases.map { ($0, g.bool(), g.bool()) })
         }) { input in
             let extras = (0..<input.extras).map { HookInstaller.claudeConfig(configDir: "/tmp/account-\($0)") }
             let targets = HookInstaller.launchSyncTargets(
+                claudeRegistered: input.claude,
                 claudeDisabled: input.claudeDisabled,
                 codexRegistered: input.codex,
                 cursorRegistered: input.cursor,
                 extraClaudeConfigs: extras
             )
             let paths = targets.map(\.settingsPath)
-            try expectEqual(paths.contains(HookInstaller.claude.settingsPath), !input.claudeDisabled, "Claude")
+            try expectEqual(paths.contains(HookInstaller.claude.settingsPath), input.claude && !input.claudeDisabled, "Claude")
             try expectEqual(paths.contains(HookInstaller.codex.settingsPath), input.codex, "Codex")
             try expectEqual(paths.contains(HookInstaller.cursor.settingsPath), input.cursor, "Cursor")
             try expectEqual(Array(paths.suffix(extras.count)), extras.map(\.settingsPath), "extra accounts")
             for (target, connected, disconnected) in input.doctor {
                 let repaired = ConnectionDoctor.connectionIntended(target, connected: connected, explicitlyDisconnected: disconnected)
                 if disconnected { try expect(!repaired, "repair touches disconnected \(target)") }
-                if target != .claudeCode && !connected { try expect(!repaired, "repair connects unused \(target)") }
+                if !connected { try expect(!repaired, "repair connects unused \(target)") }
             }
         }
     }
