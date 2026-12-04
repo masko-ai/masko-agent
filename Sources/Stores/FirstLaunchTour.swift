@@ -150,7 +150,9 @@ final class FirstLaunchTour {
         startedAt = Date()
         AnalyticsService.shared.track(.tourStarted, properties: ["sound_prompt": hadSoundPrompt])
 
-        store.publishAgentInput(Self.holdInput, value: true)
+        // The hold comes on once the tour starts (see `begin`): the player
+        // follows one of the tour's inputs at a time, so a hold held next to
+        // the start could keep the start from ever reaching the canvas.
         defer { store.publishAgentInput(Self.holdInput, value: false) }
         overlay?.setMascotWindowAlpha(0)
         let finished = await followChain()
@@ -207,8 +209,7 @@ final class FirstLaunchTour {
             if !started, let pose = overlay?.currentPlayerRuntime?.currentPose, pose != config.initialNode,
                clock.map({ edges[$0.edgeId].map(Self.isTourClip) ?? false }) ?? false {
                 started = true
-                store.publishAgentInput(Self.arriveInput, value: false)
-                overlay?.setMascotWindowAlpha(1)
+                begin(store)
                 Self.log("started on \(pose)")
             }
             let playing = clock.flatMap { edges[$0.edgeId] }
@@ -231,8 +232,7 @@ final class FirstLaunchTour {
                 if let edge = playing, Self.isTourClip(edge) {
                     if !started {
                         started = true
-                        store.publishAgentInput(Self.arriveInput, value: false)
-                        overlay?.setMascotWindowAlpha(1)
+                        begin(store)
                     }
                     Self.log("start \(edge.id) at \(Date().timeIntervalSince1970)")
                     steps += 1
@@ -276,6 +276,14 @@ final class FirstLaunchTour {
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
         return false
+    }
+
+    /// The start is spent: the hold takes its place for the rest of the
+    /// tour, and the mascot shows.
+    private func begin(_ store: AppStore) {
+        store.publishAgentInput(Self.arriveInput, value: false)
+        store.publishAgentInput(Self.holdInput, value: true)
+        overlay?.setMascotWindowAlpha(1)
     }
 
     /// The mascot waits on a pose for the person to choose in the level it
