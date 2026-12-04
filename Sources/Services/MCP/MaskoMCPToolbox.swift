@@ -77,6 +77,10 @@ protocol MaskoMCPHost: AnyObject {
     func setMascotShown(_ shown: Bool) -> Bool
     /// False when there is no mascot to speak.
     func say(_ text: String, seconds: TimeInterval) -> Bool
+    /// The speech bubble style of the mascot on the desk; nil without a mascot.
+    func bubbleStyle() -> SpeechBubbleStyle?
+    /// Keeps this bubble style for the mascot on the desk; false without a mascot.
+    func setBubbleStyle(_ style: SpeechBubbleStyle) -> Bool
     func ask(question: String, options: [String], timeout: TimeInterval, askedBy: String?) async -> MaskoMCPAskResult
     func agents() async -> [MaskoMCPAgent]
     func setAgentConnected(_ target: AgentConnectionTarget, connected: Bool) async -> AgentConnectionOutcome
@@ -244,6 +248,22 @@ final class MaskoMCPToolbox {
             required: ["text"], readOnly: false
         ),
         MaskoMCPTool(
+            name: "set_bubble_style", title: "Style the speech bubble",
+            description: "Restyles the mascot's speech bubble, kept for the mascot on the desk. Only the given fields change; reset restores Masko's dark bubble. Read first: read_guide talk.",
+            properties: [
+                "theme": ["type": "string", "description": "dark or light: the colours used when none is given."],
+                "background": ["type": "string", "description": "Hex colour, such as #F4E3C3. default for the theme's."],
+                "text": ["type": "string", "description": "Hex colour of the words; must stay readable on the background."],
+                "border": ["type": "string", "description": "Hex colour of the outline."],
+                "border_width": ["type": "number", "description": "0 to 4. Default 1."],
+                "corners": ["type": "string", "description": "square, rounded, round or pill."],
+                "tail": ["type": "boolean", "description": "The point toward the mascot. Default true."],
+                "font": ["type": "string", "description": "standard, rounded, serif or mono."],
+                "reset": ["type": "boolean", "description": "true for Masko's own bubble."],
+            ],
+            required: [], readOnly: false
+        ),
+        MaskoMCPTool(
             name: "ask", title: "Ask the person",
             description: "A question card next to the mascot; waits and returns the answer, or no answer at the timeout. Read first: read_guide talk.",
             properties: [
@@ -379,6 +399,8 @@ final class MaskoMCPToolbox {
             return MaskoMCPToolResult(text: changed ? "The mascot is hidden." : "The mascot was already hidden.")
         case "say":
             return say(arguments)
+        case "set_bubble_style":
+            return setBubbleStyle(arguments)
         case "ask":
             return await ask(arguments, clientName: clientName)
         case "play":
@@ -425,6 +447,27 @@ final class MaskoMCPToolbox {
     }
 
     // MARK: - Tool bodies
+
+    private func setBubbleStyle(_ arguments: [String: Any]) -> MaskoMCPToolResult {
+        guard let current = host.bubbleStyle() else { return .failure("No mascot is on the desk. Call show_mascot first.") }
+        var changes = arguments
+        let base: SpeechBubbleStyle
+        if (changes.removeValue(forKey: "reset") as? Bool) == true {
+            base = .masko
+        } else {
+            base = current
+        }
+        switch SpeechBubbleStyle.applying(changes, to: base) {
+        case let .failure(error):
+            return .failure(error.message)
+        case let .success(style):
+            guard host.setBubbleStyle(style) else { return .failure("No mascot is on the desk. Call show_mascot first.") }
+            let summary = style == .masko
+                ? "The mascot's bubble is Masko's dark one again."
+                : "The mascot's bubble is restyled. Call say to show it."
+            return Self.encoded(["bubble_style": style], summary: summary)
+        }
+    }
 
     private func play(_ arguments: [String: Any]) async -> MaskoMCPToolResult {
         guard let animation = Self.text(arguments["animation"]) else { return .failure("animation is required.") }

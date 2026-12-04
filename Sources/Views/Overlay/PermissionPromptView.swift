@@ -115,9 +115,22 @@ struct SpeechBubbleShape: Shape {
     var tailHeight: CGFloat = OverlayStyle.tailHeight
     var tailWidth: CGFloat = 14
 
-    private let r: CGFloat = Constants.cornerRadius
+    /// Clamped to what the body can hold, so `.infinity` draws a pill.
+    var cornerRadius: CGFloat = Constants.cornerRadius
+    /// The radius drawn, set from `cornerRadius` for each rect. Not private:
+    /// a private stored property would hide the memberwise initializer.
+    var r: CGFloat = Constants.cornerRadius
 
     func path(in rect: CGRect) -> Path {
+        var shape = self
+        let body = tailSide == .left || tailSide == .right
+            ? CGSize(width: rect.width - tailHeight, height: rect.height)
+            : CGSize(width: rect.width, height: rect.height - (tailSide == .none ? 0 : tailHeight))
+        shape.r = max(0, min(cornerRadius, body.width / 2, body.height / 2))
+        return shape.tailPath(in: rect)
+    }
+
+    private func tailPath(in rect: CGRect) -> Path {
         switch tailSide {
         case .bottom: return bottomPath(in: rect)
         case .top:    return topPath(in: rect)

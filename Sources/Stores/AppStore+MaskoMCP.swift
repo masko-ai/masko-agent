@@ -243,6 +243,19 @@ final class MaskoMCPAppHost: MaskoMCPHost {
         return true
     }
 
+    func bubbleStyle() -> SpeechBubbleStyle? {
+        guard let id = store?.activeMascotId else { return nil }
+        return SpeechBubbleStyleStore.shared.style(for: id.uuidString)
+    }
+
+    func setBubbleStyle(_ style: SpeechBubbleStyle) -> Bool {
+        guard let id = store?.activeMascotId else { return false }
+        let styles = SpeechBubbleStyleStore.shared
+        styles.activeMascotId = id.uuidString
+        styles.set(style, for: id.uuidString)
+        return true
+    }
+
     func ask(question: String, options: [String], timeout: TimeInterval, askedBy: String?) async -> MaskoMCPAskResult {
         guard let store, let bus = store.bus else { return .unavailable("Masko Agent is not ready yet.") }
         guard isMascotShown else {

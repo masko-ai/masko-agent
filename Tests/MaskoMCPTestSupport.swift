@@ -25,6 +25,7 @@ final class FakeMaskoMCPHost: MaskoMCPHost {
     var askResult: MaskoMCPAskResult = .noAnswer
     var agentList: [MaskoMCPAgent] = []
     var agentOutcome: AgentConnectionOutcome = .connected
+    var bubble: SpeechBubbleStyle? = .masko
 
     private(set) var usedIds: [UUID] = []
     private(set) var removedIds: [UUID] = []
@@ -61,6 +62,14 @@ final class FakeMaskoMCPHost: MaskoMCPHost {
     func say(_ text: String, seconds: TimeInterval) -> Bool {
         said.append((text, seconds))
         return sayAccepted
+    }
+
+    func bubbleStyle() -> SpeechBubbleStyle? { bubble }
+
+    func setBubbleStyle(_ style: SpeechBubbleStyle) -> Bool {
+        guard bubble != nil else { return false }
+        bubble = style
+        return true
     }
 
     func ask(question: String, options: [String], timeout: TimeInterval, askedBy: String?) async -> MaskoMCPAskResult {

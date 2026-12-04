@@ -162,6 +162,7 @@ final class AppStore {
     /// that blob with the latest library version.
     var activeMascotId: UUID? = nil {
         didSet {
+            SpeechBubbleStyleStore.shared.activeMascotId = activeMascotId?.uuidString
             guard let userId = accountDatabaseUserId ?? LocalStorage.currentUserId else {
                 if let activeMascotId {
                     UserDefaults.app.set(activeMascotId.uuidString, forKey: Self.activeMascotIdKey)

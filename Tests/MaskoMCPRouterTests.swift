@@ -75,7 +75,7 @@ final class MaskoMCPRouterTests: XCTestCase {
         let tools = try XCTUnwrap((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         XCTAssertEqual(tools.compactMap { $0["name"] as? String }, [
             "read_guide", "get_status", "get_diagnostics", "list_mascots", "use_mascot", "remove_mascot", "add_mascot",
-            "show_mascot", "hide_mascot", "say", "ask", "play", "move_to", "find_on_screen", "debug_motion",
+            "show_mascot", "hide_mascot", "say", "set_bubble_style", "ask", "play", "move_to", "find_on_screen", "debug_motion",
             "pair_remote_agent", "list_remote_agents", "unpair_remote_agent", "list_agents", "connect_agent", "disconnect_agent",
         ])
         for tool in tools {

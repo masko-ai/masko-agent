@@ -168,33 +168,33 @@ struct MascotSpeechBubbleView: View {
         if let speech = surface.current,
            surfaceDecisionStore.isVisible(MascotSpeechSurface.surfaceDefinition.id) {
             let bubbleWidth = width(for: speech.text)
+            // The mascot's own bubble (set_bubble_style); Masko's dark one by default.
+            let style = SpeechBubbleStyleStore.shared.current
+            let shape = SpeechBubbleShape(
+                tailSide: .bottom,
+                tailPercent: 0.78,
+                tailHeight: style.tail ? 7 : 0,
+                tailWidth: style.tail ? 12 : 0,
+                cornerRadius: style.cornerRadius
+            )
             Text(displayedText.isEmpty ? speech.text : displayedText)
-                .font(MaskoType.label)
-                .foregroundStyle(CansonCeremony.textPrimary)
+                .font(style.swiftUIFont())
+                .foregroundStyle(Color(nsColor: style.textColor))
                 .lineSpacing(2)
                 .multilineTextAlignment(.center)
-                .offset(y: -3)
-                .padding(.horizontal, 18)
+                .offset(y: style.tail ? -3 : 0)
+                .padding(.horizontal, style.corners == .pill ? 22 : 18)
                 .padding(.vertical, 12)
                 .frame(width: bubbleWidth, alignment: .center)
                 .frame(minHeight: 44, alignment: .center)
                 .background {
-                    SpeechBubbleShape(
-                        tailSide: .bottom,
-                        tailPercent: 0.78,
-                        tailHeight: 7,
-                        tailWidth: 12
-                    )
-                    .fill(CansonCeremony.panel)
-                    .overlay {
-                        SpeechBubbleShape(
-                            tailSide: .bottom,
-                            tailPercent: 0.78,
-                            tailHeight: 7,
-                            tailWidth: 12
-                        )
-                        .stroke(CansonCeremony.border, lineWidth: 1)
-                    }
+                    shape
+                        .fill(Color(nsColor: style.backgroundColor))
+                        .overlay {
+                            if style.resolvedBorderWidth > 0 {
+                                shape.stroke(Color(nsColor: style.borderColor), lineWidth: style.resolvedBorderWidth)
+                            }
+                        }
                 }
                 .padding(.bottom, 4)
                 .transition(.scale(scale: 0.94, anchor: .bottomTrailing).combined(with: .opacity))

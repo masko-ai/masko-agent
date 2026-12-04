@@ -30,6 +30,7 @@ enum MaskoMCPGuides {
     - ask: a question card that waits for the answer. Use it when you need a decision and the person may not be watching the terminal. Give 2 to 4 short options when you can. It returns the choice, or "no answer" after timeout_seconds: then carry on without it or ask in the terminal.
     - Not for every step: the mascot already reacts to your work on its own.
     - When the mascot is hidden, say and ask cannot reach the person; use the terminal.
+    - set_bubble_style restyles the say bubble for the mascot on the desk when the person asks: colours (hex), border, corners, tail, font, or reset. Match the mascot's own palette when asked to; then say a line to show it.
     """
 
     static let mascots = """
