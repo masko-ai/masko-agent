@@ -29,11 +29,17 @@ extension AppStore {
     }
 
     /// Takes the mascot off the desk, as the menu bar's toggle does when
-    /// it is on. Nothing happens when it is already off.
-    func hideMascotOverlay(_ overlayManager: OverlayManager, source: String) {
+    /// it is on. Nothing happens when it is already off. `showsWayBack`
+    /// leaves a short notice saying the menu bar icon brings it back, for
+    /// Hide chosen on the mascot itself.
+    func hideMascotOverlay(_ overlayManager: OverlayManager, source: String, showsWayBack: Bool = false) {
         guard overlayManager.isOverlayEnabled else { return }
         let wasSnoozed = overlayManager.isSnoozed
-        overlayManager.disableOverlay()
+        if showsWayBack {
+            overlayManager.hideOverlayWithNotice()
+        } else {
+            overlayManager.disableOverlay()
+        }
         trackOverlayVisibility(shown: false, source: source, wasSnoozed: wasSnoozed)
     }
 

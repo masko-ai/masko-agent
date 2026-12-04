@@ -1194,8 +1194,8 @@ final class AppStore {
             SoundPreference.shared.isMuted = !isMuted
             AnalyticsService.shared.track(.soundMuteChanged, properties: ["muted": !isMuted, "source": "dial"])
         case .hideMascot:
-            if let overlayManager, overlayManager.isOverlayEnabled {
-                toggleMascotOverlay(overlayManager, source: "dial")
+            if let overlayManager {
+                hideMascotOverlay(overlayManager, source: "dial", showsWayBack: true)
             }
         case .replayTour:
             replayFirstLaunchTour()

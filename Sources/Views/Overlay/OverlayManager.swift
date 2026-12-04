@@ -314,7 +314,7 @@ final class OverlayManager {
             currentConfig: { [weak self] in self?.currentConfig },
             showToast: { [weak self] minutes in
                 guard let self, let panel else { return }
-                snoozeToastPresenter.show(minutes: minutes, attachedTo: panel)
+                snoozeToastPresenter.show(.snoozed(minutes: minutes), attachedTo: panel)
             },
             hideOverlay: { [weak self] clearConfig in
                 self?.teardown(clearConfig: clearConfig)
@@ -893,6 +893,15 @@ final class OverlayManager {
     /// Hides the mascot panel until the overlay is enabled again.
     func disableOverlay() {
         ensureModeLifecycleCoordinator().disableOverlay()
+    }
+
+    /// Hide chosen on the mascot itself: say where to bring it back from,
+    /// because the control that hid it leaves with it.
+    func hideOverlayWithNotice() {
+        if let panel, isOverlayActive, !isSnoozed {
+            snoozeToastPresenter.show(.hidden, attachedTo: panel)
+        }
+        disableOverlay()
     }
 
     /// Re-enable the mascot overlay.
