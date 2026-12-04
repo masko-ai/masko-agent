@@ -35,6 +35,22 @@ final class FirstLaunchTour {
     static let githubPage = URL(string: "https://github.com/masko-ai/masko-agent")!
     static let waitSeconds: TimeInterval = 2.5
 
+    /// After the person chose in the Connect level: whether the tour still
+    /// waits for the result. Connecting Claude Code runs its command line
+    /// tool and takes a few seconds; answering before it ends made the
+    /// mascot say "No rush" to someone who had just connected. Pure.
+    enum ConnectWait {
+        /// How long a choice gets to start connecting, and to finish.
+        static let graceSeconds: TimeInterval = 0.7
+        static let limitSeconds: TimeInterval = 15
+
+        static func continues(hasOutcome: Bool, connecting: Bool, sinceChoice: TimeInterval) -> Bool {
+            if hasOutcome { return false }
+            if sinceChoice < graceSeconds { return true }
+            return connecting && sinceChoice < limitSeconds
+        }
+    }
+
     /// True when the canvas has a tour.
     static func canRun(_ config: MaskoAnimationConfig) -> Bool {
         config.inputs?.contains { $0.name == arriveInput } == true
@@ -294,9 +310,17 @@ final class FirstLaunchTour {
         while Date() < end, !skipped, connectOutcome == nil, store.appMenuStore.isActive {
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        // A choice closes the level; give its outcome a moment to arrive.
+        // A choice closes the level; give its outcome a moment to arrive,
+        // and wait for it while the agent is still being connected.
         if connectOutcome == nil, !store.appMenuStore.isActive {
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            let chosenAt = Date()
+            while !skipped, ConnectWait.continues(
+                hasOutcome: connectOutcome != nil,
+                connecting: store.agentConnections.working != nil,
+                sinceChoice: Date().timeIntervalSince(chosenAt)
+            ) {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
         }
         closeMenu()
         let answer = connectOutcome == .connected ? "connected"
