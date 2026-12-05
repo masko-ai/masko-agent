@@ -78,6 +78,28 @@ New mascots and animations are made with Masko's cloud MCP at
 `generate_canvas`, `release_canvas`). The agent then adds the result to Masko
 Agent by its release link.
 
+## One animation per MCP
+
+Your mascot can play its own animation while an agent runs a tool, so you see at a glance which tool or MCP server is in use: one move for Linear, another for GitHub, another for a deploy.
+
+Masko Agent never picks an animation itself. While a tool runs, it turns on the most precise input your mascot's canvas has for it, and only that one:
+
+1. `action::tool:<server>.<tool>` for one tool of an MCP server, for example `action::tool:linear.create_issue`.
+2. `action::tool:<server>` for any tool of that server, for example `action::tool:linear`.
+3. `action::tool:<tool>` for a built-in tool, for example `action::tool:bash`.
+
+A tool without an animation keeps the mascot working. A permission or a question still wins over a tool animation.
+
+To add one, connect the [Masko MCP server](https://masko.ai/docs/mcp) to your agent and ask:
+
+```text
+Give my mascot its own animation for the Linear MCP: one pose that plays
+while any Linear tool runs. Read the tools guide of Masko Agent first.
+Tell me the cost, then release it and add it to Masko Agent here.
+```
+
+It costs one pose and its moves, and nothing else in your mascot changes. Your agent finds the details in Masko Agent's `tools` guide (`read_guide`), and `get_status` lists the tool animations your mascot already has. Ko is Masko's own mascot, so tool animations go on a mascot you made: see [Make your own mascot for Masko Agent](https://masko.ai/docs/tutorials/masko-agent-mascot). Every input is on [Masko Agent canvas](https://masko.ai/docs/ai-agents/masko-agent-canvas).
+
 ## Where it keeps things
 
 | What | Where |

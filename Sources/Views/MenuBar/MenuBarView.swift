@@ -55,6 +55,12 @@ struct MenuBarView: View {
                 appStore.replayFirstLaunchTour()
             }
         }
+        if appStore.canPlayWhatsNew {
+            Button("What's new") {
+                AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "whats_new"])
+                appStore.playWhatsNew()
+            }
+        }
         // The two links the tour ends on, always here.
         Button("Make your own mascot…") {
             AnalyticsService.shared.track(.menuBarLinkClicked, properties: ["link": "own_mascot"])

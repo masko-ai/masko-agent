@@ -48,6 +48,9 @@ enum AnalyticsEvent: String {
     case mascotRemoved             = "desktop_mascot_removed"
     case signedIn                  = "desktop_signed_in"
     case mascotAddedFromLink       = "desktop_mascot_added_from_link"
+    /// The mascot talked about the latest update (`WhatsNewTalk`):
+    /// `outcome` is `finished` or `never_started`.
+    case whatsNewPlayed            = "desktop_whats_new_played"
     /// A person came from Masko for Mac, at first launch: `mascots` copied,
     /// `clips_present`, `clips_missing`, `own_mascot_on_desk`, `switched`
     /// (its last version handed over), `agents_reconnected`.

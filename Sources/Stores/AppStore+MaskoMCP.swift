@@ -166,6 +166,7 @@ final class MaskoMCPAppHost: MaskoMCPHost {
         let walks = MascotDirector.walks(in: config)
         return MaskoMCPMoves(
             animations: MascotDirector.animations(in: config),
+            toolAnimations: MascotDirector.toolAnimations(in: config),
             walks: walks.right != nil || walks.left != nil
         )
     }
@@ -179,6 +180,12 @@ final class MaskoMCPAppHost: MaskoMCPHost {
               let mainHeight = NSScreen.screens.first?.frame.height else { return .noMascot }
         let known = MascotDirector.animations(in: config)
         guard let input = MascotDirector.inputName(for: animation, in: config) else { return .noAnimation(known: known) }
+        // The talk about the latest update is more than one clip: it runs
+        // with its captions, as from the quick actions.
+        if input == WhatsNewTalk.input {
+            store?.playWhatsNew()
+            return .played(walked: false, animation: animation, part: nil, moment: nil)
+        }
         let target = point.map { MascotDirector.appKitPoint(fromTopLeft: $0, mainScreenHeight: mainHeight) }
         switch await overlay.director.perform(input, at: target, part: part, moment: moment, hold: seconds) {
         case .noMascot: return .noMascot

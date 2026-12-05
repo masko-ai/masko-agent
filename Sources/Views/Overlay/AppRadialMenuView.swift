@@ -126,7 +126,12 @@ struct AppRadialMenuView: View {
     // MARK: - Icon chip
 
     private func chip(item: AppMenuItem, isSelected: Bool) -> some View {
-        ZStack {
+        // The chip that asks to be chosen pulses until the pointer is on it.
+        let asks = item.id == store.attentionItemID && !isSelected
+        return ZStack {
+            if asks {
+                ChipPulse(size: chipSize)
+            }
             Circle()
                 .fill(isSelected ? Constants.orangePrimary : chipFill)
                 .overlay(
@@ -138,6 +143,9 @@ struct AppRadialMenuView: View {
             chipContent(item.chipContent, isSelected: isSelected)
         }
         .frame(width: chipSize, height: chipSize)
+        .overlay(
+            Circle().strokeBorder(Constants.orangePrimary.opacity(asks ? 0.95 : 0), lineWidth: 2)
+        )
         // The mascot on the desk, or the current size, wears a white ring.
         .overlay(
             Circle()
@@ -391,5 +399,41 @@ private struct MenuPanelKeyMaker: NSViewRepresentable {
             }
             menuWindow = nil
         }
+    }
+}
+
+// MARK: - A chip that asks to be chosen
+
+/// Two Daidai rings that leave the chip one after the other and fade, over
+/// and over: "something new here". With Reduce Motion on, nothing moves and
+/// the chip's own Daidai outline carries it.
+/// Performance: two repeating SwiftUI animations, only while the dial is
+/// open and the chip asks.
+private struct ChipPulse: View {
+    let size: CGFloat
+    @State private var out = false
+
+    var body: some View {
+        ZStack {
+            ring(delay: 0)
+            ring(delay: 0.7)
+        }
+        .frame(width: size, height: size)
+        .allowsHitTesting(false)
+        .onAppear {
+            guard !Motion.reduceMotion else { return }
+            out = true
+        }
+    }
+
+    private func ring(delay: Double) -> some View {
+        Circle()
+            .strokeBorder(Constants.orangePrimary, lineWidth: 3)
+            .scaleEffect(out ? 1.75 : 1)
+            .opacity(out ? 0 : 0.9)
+            .animation(
+                Motion.reduceMotion ? nil : .easeOut(duration: 1.4).repeatForever(autoreverses: false).delay(delay),
+                value: out
+            )
     }
 }

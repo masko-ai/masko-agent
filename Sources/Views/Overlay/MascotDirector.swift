@@ -131,10 +131,23 @@ final class MascotDirector {
     static func animations(in config: MaskoAnimationConfig) -> [String] {
         let names = MascotCanvasInput.names(in: config)
         let actions = names
-            .filter { $0.hasPrefix(MascotCanvasInput.Action.prefix) && !$0.hasPrefix("action::tool:") }
+            .filter {
+                $0.hasPrefix(MascotCanvasInput.Action.prefix) && !$0.hasPrefix("action::tool:")
+                    && $0 != WhatsNewTalk.holdInput
+            }
             .map(MascotCanvasInput.Action.rawName(from:))
         let behaviors = playableBehaviors.filter { names.contains($0.inputName) && !clips(into: $0.inputName, in: config).isEmpty }.map(\.rawValue)
         return Array(Set(actions + behaviors)).sorted()
+    }
+
+    /// The tools and MCP servers the canvas has its own animation for, by
+    /// the name after `action::tool:`. Pure.
+    static func toolAnimations(in config: MaskoAnimationConfig) -> [String] {
+        let prefix = "action::tool:"
+        return MascotCanvasInput.names(in: config)
+            .filter { $0.hasPrefix(prefix) }
+            .map { String($0.dropFirst(prefix.count)) }
+            .sorted()
     }
 
     /// The canvas input an agent's animation name plays: an action, else a

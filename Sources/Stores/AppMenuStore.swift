@@ -31,6 +31,8 @@ enum AppMenuItem: Identifiable, Equatable {
     case hideMascot
     /// Plays the first-launch tour again.
     case replayTour
+    /// Makes the mascot talk about the latest update (`WhatsNewTalk`).
+    case whatsNew
     /// Opens masko.ai to make your own mascot with the Masko connector.
     case ownMascot
     /// Quits Masko Agent.
@@ -70,6 +72,7 @@ enum AppMenuItem: Identifiable, Equatable {
         case .mute: return "settings:mute"
         case .hideMascot: return "settings:hide"
         case .replayTour: return "settings:replayTour"
+        case .whatsNew: return "settings:whatsNew"
         case .ownMascot: return "settings:ownMascot"
         case .quit: return "settings:quit"
         case let .mascot(id, _, _, _): return "mascot:\(id.uuidString)"
@@ -94,6 +97,7 @@ enum AppMenuItem: Identifiable, Equatable {
         case let .mute(isMuted): return isMuted ? "Unmute" : "Mute"
         case .hideMascot: return "Hide"
         case .replayTour: return "Replay the tour"
+        case .whatsNew: return "What's new"
         case .ownMascot: return "Make your own mascot"
         case .quit: return "Quit"
         case let .mascot(_, name, _, _): return name
@@ -128,6 +132,7 @@ enum AppMenuItem: Identifiable, Equatable {
         case let .mute(isMuted): return .symbol(isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
         case .hideMascot: return .symbol("eye.slash.fill")
         case .replayTour: return .symbol("play.fill")
+        case .whatsNew: return .symbol("megaphone.fill")
         case .ownMascot: return .symbol("sparkles")
         case .quit: return .symbol("power")
         case let .mascot(_, name, thumbnailURL, _):
@@ -153,14 +158,14 @@ enum AppMenuItem: Identifiable, Equatable {
     var opensLevel: Bool {
         switch self {
         case .connectMenu, .moreAgents, .changeMascot, .snoozeMenu, .sizeMenu, .settingsMenu, .moreMascots, .back: return true
-        case .sessions, .agent, .mascot, .snooze, .size, .mute, .hideMascot, .replayTour, .ownMascot, .quit: return false
+        case .sessions, .agent, .mascot, .snooze, .size, .mute, .hideMascot, .replayTour, .whatsNew, .ownMascot, .quit: return false
         }
     }
 
     var analyticsKind: String {
         switch self {
         case .sessions, .connectMenu, .changeMascot, .snoozeMenu, .sizeMenu, .settingsMenu, .back: return "builtin"
-        case .mute, .hideMascot, .replayTour, .ownMascot, .quit: return "settings"
+        case .mute, .hideMascot, .replayTour, .whatsNew, .ownMascot, .quit: return "settings"
         case .agent, .moreAgents: return "agent"
         case .mascot, .moreMascots: return "mascot"
         case .snooze: return "snooze"
@@ -181,6 +186,7 @@ enum AppMenuItem: Identifiable, Equatable {
         case let .mute(isMuted): return isMuted ? "unmute" : "mute"
         case .hideMascot: return "hide_mascot"
         case .replayTour: return "replay_tour"
+        case .whatsNew: return "whats_new"
         case .ownMascot: return "own_mascot"
         case .quit: return "quit"
         case .mascot: return "use_mascot"
@@ -279,11 +285,13 @@ enum AppMenuItem: Identifiable, Equatable {
     }
 
     /// Back, then the snooze lengths; the first length is selected.
-    /// Settings: Back, Size, Mute, Hide, Replay the tour (when the mascot
-    /// has one), your own mascot and Quit. Seven chips at most, like Connect.
-    static func settingsLevel(isMuted: Bool, canReplayTour: Bool) -> [AppMenuItem] {
+    /// Settings: Back, Size, Mute, Hide, What's new (when the mascot has a
+    /// talk) or else Replay the tour (when it has one), your own mascot and
+    /// Quit. Seven chips at most, like Connect: with a talk, the tour is
+    /// replayed from the menu bar.
+    static func settingsLevel(isMuted: Bool, canReplayTour: Bool, hasWhatsNew: Bool = false) -> [AppMenuItem] {
         [.back, .sizeMenu, .mute(isMuted: isMuted), .hideMascot]
-            + (canReplayTour ? [.replayTour] : [])
+            + (hasWhatsNew ? [.whatsNew] : canReplayTour ? [.replayTour] : [])
             + [.ownMascot, .quit]
     }
 
@@ -381,6 +389,10 @@ final class AppMenuStore {
     /// What the mascot is saying during the tour, shown under the ring in
     /// place of the speech bubble the dial hides.
     var guideCaption: String?
+    /// The item that asks to be chosen, by `AppMenuItem.id`: What's new
+    /// while the mascot has a talk the person has not heard. Its chip
+    /// pulses in the ring.
+    var attentionItemID: String?
 
     func setPointerInside(_ inside: Bool) {
         isPointerInside = inside

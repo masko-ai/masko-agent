@@ -107,7 +107,16 @@ protocol MaskoMCPHost: AnyObject {
 
 struct MaskoMCPMoves: Encodable, Equatable, Sendable {
     let animations: [String]
+    /// The tools and MCP servers the canvas has an animation for, as its
+    /// inputs name them after `action::tool:` ("linear", "linear.create_issue").
+    var toolAnimations: [String] = []
     let walks: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case animations
+        case toolAnimations = "tool_animations"
+        case walks
+    }
 }
 
 enum MaskoMCPPerformResult: Equatable {
@@ -182,14 +191,14 @@ final class MaskoMCPToolbox {
     - When they ask where something is on screen, or to be shown something in an app, show it: the mascot walks over and points at it. read_guide show first.
     - When something finishes or needs them while they may be away from the terminal, tell them through the mascot. read_guide talk first.
     - Never click or type for the person. One or two mascot actions in a turn.
-    Other guide: mascots (installing, switching, making mascots; connecting agents; diagnostics).
+    Other guides: mascots (installing, switching, making mascots; connecting agents; diagnostics), tools (giving a tool or an MCP server its own animation).
     """
 
     static let tools: [MaskoMCPTool] = [
         MaskoMCPTool(
             name: "read_guide", title: "Read a guide",
-            description: "How to use a group of these tools well. Topics: show, talk, mascots.",
-            properties: ["topic": ["type": "string", "description": "show, talk or mascots."]],
+            description: "How to use a group of these tools well. Topics: show, talk, mascots, tools.",
+            properties: ["topic": ["type": "string", "description": "show, talk, mascots or tools."]],
             required: ["topic"], readOnly: true
         ),
         MaskoMCPTool(
@@ -363,7 +372,7 @@ final class MaskoMCPToolbox {
         case "read_guide":
             let topic = (Self.text(arguments["topic"]) ?? "").lowercased()
             guard let guide = MaskoMCPGuides.topics[topic] else {
-                return .failure("topic is show, talk or mascots.")
+                return .failure("topic is show, talk, mascots or tools.")
             }
             return MaskoMCPToolResult(text: guide)
         case "get_status":

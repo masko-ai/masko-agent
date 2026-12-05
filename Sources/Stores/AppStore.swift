@@ -64,6 +64,8 @@ final class AppStore {
     /// The first-launch tour while it plays. Observed, so the menu bar
     /// offers Skip while it runs and Replay after.
     var firstLaunchTour: FirstLaunchTour?
+    /// The mascot's talk about the latest update, while it plays.
+    var whatsNewTalk: WhatsNewTalk?
 
     // System app instances — registered in init, started in start().
     private var maskoCoreApp: MaskoCoreSystemApp!
@@ -686,7 +688,9 @@ final class AppStore {
 
     /// The quick actions: Agents, Connect, Change mascot, Snooze and Size.
     func buildAppMenuItems() -> [AppMenuItem] {
+        // A talk the person has not heard sits on the first ring.
         [.sessions, .connectMenu, .changeMascot, .snoozeMenu, .settingsMenu]
+            + (hasUnheardWhatsNew ? [.whatsNew] : [])
     }
 
     /// The mascots Change mascot offers: the one on the desk first, then
@@ -1186,7 +1190,8 @@ final class AppStore {
             appMenuStore.push(
                 items: AppMenuItem.settingsLevel(
                     isMuted: SoundPreference.shared.isMuted,
-                    canReplayTour: canReplayFirstLaunchTour
+                    canReplayTour: canReplayFirstLaunchTour,
+                    hasWhatsNew: canPlayWhatsNew
                 ),
                 selectedIndex: 1
             )
@@ -1199,6 +1204,8 @@ final class AppStore {
             }
         case .replayTour:
             replayFirstLaunchTour()
+        case .whatsNew:
+            playWhatsNew()
         case .ownMascot:
             NSWorkspace.shared.open(FirstLaunchTour.ownMascotPage)
         case .quit:
@@ -1366,6 +1373,8 @@ final class AppStore {
             waiting: waiting,
             trigger: trigger
         )
+        // Read once per opening: the talk can only be heard with the dial closed.
+        appMenuStore.attentionItemID = hasUnheardWhatsNew ? AppMenuItem.whatsNew.id : nil
         guard let participation = appMenuStore.surfaceParticipation else { return }
         // The shared host renders the ring, the surface arbiter
         // suppresses overlapping HUD chrome, and the host shows the "N waiting"

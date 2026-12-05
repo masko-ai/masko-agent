@@ -6,7 +6,7 @@ import Foundation
 /// sentences, as on Masko's cloud MCP.
 enum MaskoMCPGuides {
     static let topics: [String: String] = [
-        "show": show, "talk": talk, "mascots": mascots,
+        "show": show, "talk": talk, "mascots": mascots, "tools": tools,
     ]
 
     static let show = """
@@ -30,6 +30,7 @@ enum MaskoMCPGuides {
     - ask: a question card that waits for the answer. Use it when you need a decision and the person may not be watching the terminal. Give 2 to 4 short options when you can. It returns the choice, or "no answer" after timeout_seconds: then carry on without it or ask in the terminal.
     - Not for every step: the mascot already reacts to your work on its own.
     - When the mascot is hidden, say and ask cannot reach the person; use the terminal.
+    - When the person asks what is new in Masko Agent and get_status lists whatsNew under moves.animations, play whatsNew: the mascot tells them itself, with its voice and captions.
     - set_bubble_style restyles the say bubble for the mascot on the desk when the person asks: colours (hex), border, corners, tail, font, or reset. Match the mascot's own palette when asked to; then say a line to show it.
     """
 
@@ -41,5 +42,21 @@ enum MaskoMCPGuides {
     - New mascots and new animations are not made here: make them with Masko's cloud MCP at https://mcp.masko.ai (create_mascot, create_canvas, generate_canvas, release_canvas), then add_mascot the release.
     - list_agents, connect_agent, disconnect_agent: which coding agents the mascot reacts to (claude-code, codex, cursor, kimi-code, grok-build, opencode, hermes).
     - get_diagnostics when the mascot does not react to an agent.
+    """
+
+    static let tools = """
+    One animation per tool or MCP server
+
+    A mascot can play its own animation while an agent runs a tool, so the person sees at a glance which tool or MCP server is in use. Its canvas does this with inputs named after the tool. While a tool runs, Masko Agent turns on the most precise one the canvas has, and only that one:
+    1. action::tool:<server>.<tool> for one tool of an MCP server, such as action::tool:linear.create_issue.
+    2. action::tool:<server> for any tool of that server, such as action::tool:linear.
+    3. action::tool:<tool> for a built-in tool, such as action::tool:bash or action::tool:edit.
+
+    - Names are lower case. <server> is the server's name as the agent lists it: mcp__linear__create_issue is server linear, tool create_issue. A claude.ai connector drops its claude_ai_ prefix.
+    - get_status lists the ones the mascot on the desk already has, under moves.tool_animations. A tool without one keeps the mascot working.
+    - To add one, use Masko's cloud MCP (https://mcp.masko.ai): read the mascot's canvas (get_canvas), add one pose with its loop, a move in from any pose on the tool's input and a move back on behavior::rest (save_canvas), tell the person the cost, make it (generate_canvas), release it (release_canvas), then add_mascot the release here. It costs one pose and its moves; nothing else in the canvas changes.
+    - Priority of the move in: above working and celebrate, below waiting for the person, so a permission or a question still wins. Ko uses 55 for a server and 56 for one tool; waiting for the person is 60.
+    - Ko is Masko's own mascot and its canvas cannot be changed. Tool animations go on a mascot the person owns: make one first (read_guide mascots).
+    - Every input and its timing: https://masko.ai/docs/ai-agents/masko-agent-canvas
     """
 }

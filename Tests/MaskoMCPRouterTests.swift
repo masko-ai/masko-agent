@@ -35,15 +35,19 @@ final class MaskoMCPRouterTests: XCTestCase {
         // A short router; the details are in the guides, read on demand.
         XCTAssertLessThan(instructions.count, 800)
         XCTAssertTrue(instructions.contains("read_guide"))
-        for topic in ["show", "talk", "mascots"] {
+        for topic in ["show", "talk", "mascots", "tools"] {
             XCTAssertTrue(instructions.contains(topic), topic)
         }
     }
 
     func testEveryTopicHasAGuideAndDescriptionsStayShort() async throws {
-        XCTAssertEqual(Set(MaskoMCPGuides.topics.keys), ["show", "talk", "mascots"])
+        XCTAssertEqual(Set(MaskoMCPGuides.topics.keys), ["show", "talk", "mascots", "tools"])
         XCTAssertTrue(MaskoMCPGuides.mascots.contains("mcp.masko.ai"))
         XCTAssertTrue(MaskoMCPGuides.show.contains("find_on_screen"))
+        // The tools guide gives an agent the three input forms and the way to add one.
+        for part in ["action::tool:<server>.<tool>", "action::tool:<server>", "action::tool:<tool>", "tool_animations", "release_canvas", "add_mascot"] {
+            XCTAssertTrue(MaskoMCPGuides.tools.contains(part), part)
+        }
         let names = MaskoMCPToolbox.tools.map(\.name)
         for tool in MaskoMCPToolbox.tools {
             XCTAssertLessThanOrEqual(tool.description.count, 200, tool.name)
