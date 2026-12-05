@@ -1485,6 +1485,29 @@ final class MascotStore {
         return updates
     }
 
+    // MARK: - Masko for Mac library
+
+    /// Adds mascots copied from Masko for Mac (`MaskoForMacLibrary`), as
+    /// saved there. One already in this library, by id or by what it plays
+    /// (the same public canvas, account mascot or listing), is left as it
+    /// is. Returns the mascots added.
+    @discardableResult
+    func addFromMaskoForMac(_ copied: [SavedMascot]) -> [SavedMascot] {
+        var added: [SavedMascot] = []
+        for mascot in copied where mascot.isAllowedLibraryMascot {
+            let source = mascot.publicCanvasId ?? mascot.resourceId ?? mascot.listingId
+            let known = mascots.contains { existing in
+                existing.id == mascot.id
+                    || (source != nil && source == (existing.publicCanvasId ?? existing.resourceId ?? existing.listingId))
+            }
+            guard !known else { continue }
+            mascots.append(mascot)
+            added.append(mascot)
+        }
+        if !added.isEmpty { persist() }
+        return added
+    }
+
     // MARK: - Public releases
 
     func publicReleaseMascot(canvasId: String) -> SavedMascot? {

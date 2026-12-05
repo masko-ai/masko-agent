@@ -87,6 +87,8 @@ final class DesktopAppController {
         appStore.markStartupMascotResolved()
         appStore.showMascotPickedDuringStartup(overlayManager: overlayManager)
         showStartupMascotIfNeeded()
+        // A person coming from Masko for Mac keeps their mascots.
+        await appStore.welcomeFromMaskoForMacIfNeeded(overlayManager: overlayManager)
         // A Mac with no mascot yet (first launch) gets Ko. Offline, the
         // library poll below tries again.
         await appStore.installDefaultMascotIfNeeded(overlayManager: overlayManager)

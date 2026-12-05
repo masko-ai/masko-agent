@@ -48,6 +48,10 @@ enum AnalyticsEvent: String {
     case mascotRemoved             = "desktop_mascot_removed"
     case signedIn                  = "desktop_signed_in"
     case mascotAddedFromLink       = "desktop_mascot_added_from_link"
+    /// A person came from Masko for Mac, at first launch: `mascots` copied,
+    /// `clips_present`, `clips_missing`, `own_mascot_on_desk`, `switched`
+    /// (its last version handed over), `agents_reconnected`.
+    case macLibraryCopied          = "desktop_mac_library_copied"
 
     // First-launch tour (FirstLaunchTour)
     /// The tour began; `sound_prompt` says whether the Mac was silent first.
