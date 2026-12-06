@@ -111,6 +111,28 @@ final class MaskoForMacLibraryTests: XCTestCase {
         XCTAssertEqual(library.readHandover(), MaskoForMacLibrary.Handover(agents: ["claude-code", "codex"]))
     }
 
+    func testReadsTheSessionsMaskoForMacLeftOpen() throws {
+        XCTAssertEqual(library.readOpenSessions().count, 0, "nothing saved")
+        // Saved by Masko for Mac: its format has no title and no Claude app id.
+        let saved = #"""
+        [{"id":"open-1","status":"active","phase":"running","eventCount":12,"startedAt":817308329.9,"lastEventAt":817319396.6,
+          "agentSource":"claudeCode","activeSubagentCount":0,"projectDir":"/tmp/app","projectName":"app","terminalPid":940,
+          "transcriptPath":"/Users/me/.claude/projects/-tmp-app/open-1.jsonl"},
+         {"id":"closed-1","status":"ended","phase":"idle","eventCount":3,"startedAt":817300000.0,"lastEventAt":817300100.0,
+          "agentSource":"claudeCode","activeSubagentCount":0}]
+        """#
+        settings.set("account-1", forKey: "auth_user_id")
+        let folder = library.supportDirectory.appendingPathComponent("account-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(saved.utf8).write(to: folder.appendingPathComponent("sessions.json"))
+
+        let open = library.readOpenSessions()
+
+        XCTAssertEqual(open.map(\.id), ["open-1"], "only the sessions still open")
+        XCTAssertEqual(open.first?.terminalPid, 940)
+        XCTAssertEqual(open.first?.projectName, "app")
+    }
+
     func testTheMascotOnScreenComesFirstThenTheMostRecent() {
         let old = mascot("Old", clip: "old", addedAt: 100)
         let recent = mascot("Recent", clip: "recent", addedAt: 300)

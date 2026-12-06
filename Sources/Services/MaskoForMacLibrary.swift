@@ -89,6 +89,18 @@ struct MaskoForMacLibrary {
         )
     }
 
+    /// The agent sessions Masko for Mac listed when it quit: the ones it
+    /// saved as active for the signed-in account (or signed out). Both apps
+    /// save sessions in the same format. Empty when it saved none.
+    func readOpenSessions() -> [AgentSession] {
+        let signedIn = settings?.string(forKey: "auth_user_id").flatMap { $0.isEmpty ? nil : $0 }
+        let folder = signedIn.map { supportDirectory.appendingPathComponent($0, isDirectory: true) }
+            ?? supportDirectory
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("sessions.json")),
+              let saved = try? JSONDecoder().decode([AgentSession].self, from: data) else { return [] }
+        return saved.filter { $0.status == .active }
+    }
+
     /// The hand-over Masko for Mac's last version left, or nil when this
     /// person was not switched by it.
     func readHandover() -> Handover? {

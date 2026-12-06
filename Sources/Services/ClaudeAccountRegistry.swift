@@ -93,6 +93,33 @@ enum ClaudeAccountRegistry {
         return Badge(label: account.label, colorName: account.colorName)
     }
 
+    private static let adoptedKey = "claude.accountsFromMaskoForMac"
+
+    /// Takes over the Claude accounts the person registered in Masko for
+    /// Mac, once, after that app handed this Mac over. Masko Agent has no
+    /// screen to register an account, so without this only `~/.claude` is
+    /// followed and the sessions of every other account go unseen.
+    /// Accounts already saved here win. Returns how many were taken over.
+    /// Performance: one small file read per launch until Masko for Mac has
+    /// handed over; nothing after.
+    @discardableResult
+    static func adoptFromMaskoForMac(library: MaskoForMacLibrary = .onThisMac) -> Int {
+        guard !userDefaults.bool(forKey: adoptedKey), library.readHandover() != nil else { return 0 }
+        userDefaults.set(true, forKey: adoptedKey)
+        guard let theirs = library.settings else { return 0 }
+        for key in [defaultLabelKey, defaultColorKey] where userDefaults.object(forKey: key) == nil {
+            if let value = theirs.string(forKey: key) {
+                userDefaults.set(value, forKey: key)
+            }
+        }
+        guard userDefaults.object(forKey: storageKey) == nil,
+              let data = theirs.data(forKey: storageKey),
+              let accounts = try? JSONDecoder().decode([Account].self, from: data),
+              !accounts.isEmpty else { return 0 }
+        userDefaults.set(data, forKey: storageKey)
+        return accounts.count
+    }
+
     /// Brand-book tokens only (see Constants color rule): Daidai plus the
     /// status/accent inks already defined for the palette hues.
     static func color(named name: String) -> Color {

@@ -46,6 +46,62 @@ final class ClaudeAccountRegistryTests: XCTestCase {
         return account
     }
 
+    // MARK: - Coming from Masko for Mac
+
+    /// Masko for Mac's settings and support folder, with or without its
+    /// hand-over file.
+    private func maskoForMac(handedOver: Bool, accounts: [ClaudeAccountRegistry.Account]) throws -> MaskoForMacLibrary {
+        let support = tempDir.appendingPathComponent("masko-desktop-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        if handedOver {
+            try Data(#"{"agents":["claude-code"],"version":"0.41.0"}"#.utf8)
+                .write(to: support.appendingPathComponent("handover.json"))
+        }
+        let theirs = UserDefaults(suiteName: suiteName + "-masko-for-mac")!
+        theirs.removePersistentDomain(forName: suiteName + "-masko-for-mac")
+        if !accounts.isEmpty {
+            theirs.set(try JSONEncoder().encode(accounts), forKey: "claude.extraAccounts")
+        }
+        theirs.set("Personal", forKey: "claude.defaultAccountLabel")
+        addTeardownBlock { theirs.removePersistentDomain(forName: self.suiteName + "-masko-for-mac") }
+        return MaskoForMacLibrary(supportDirectory: support, clipDirectory: support, settings: theirs)
+    }
+
+    private func account(_ label: String) -> ClaudeAccountRegistry.Account {
+        ClaudeAccountRegistry.Account(id: UUID().uuidString, label: label, configDir: "/tmp/\(label)", colorName: "asagi")
+    }
+
+    func testAccountsOfMaskoForMacComeAlongAfterTheHandOver() throws {
+        let work = account("claude-work")
+        let library = try maskoForMac(handedOver: true, accounts: [work])
+
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFromMaskoForMac(library: library), 1)
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts, [work])
+        XCTAssertEqual(ClaudeAccountRegistry.defaultAccount.label, "Personal")
+        // Once: an account the person later drops does not come back.
+        defaults.removeObject(forKey: "claude.extraAccounts")
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFromMaskoForMac(library: library), 0)
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts, [])
+    }
+
+    func testNothingIsTakenWhileMaskoForMacStillRuns() throws {
+        let library = try maskoForMac(handedOver: false, accounts: [account("claude-work")])
+
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFromMaskoForMac(library: library), 0)
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts, [])
+        // Still to do once it hands over.
+        try Data(#"{"agents":[]}"#.utf8).write(to: library.supportDirectory.appendingPathComponent("handover.json"))
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFromMaskoForMac(library: library), 1)
+    }
+
+    func testAccountsSavedHereWinOverMaskoForMac() throws {
+        let mine = try saveAccount(configDir: try makeConfigDir("claude-mine"))
+        let library = try maskoForMac(handedOver: true, accounts: [account("claude-work")])
+
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFromMaskoForMac(library: library), 0)
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts, [mine])
+    }
+
     // MARK: - Saved accounts
 
     func testDefaultAccountAlwaysPresent() {

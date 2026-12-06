@@ -1,9 +1,15 @@
 import AppKit
 
-/// When an agent session waits for the person's approval, the mascot asks
-/// whether to go there ("Claude Code needs your OK in ‹title›. Go there?").
-/// On yes it opens that conversation and walks over to point at it. It never
-/// answers the approval: that stays on the approval card.
+/// When a conversation in the Claude app waits for the person's approval,
+/// the mascot asks whether to go there ("Claude Code needs your OK in
+/// ‹title›. Go there?"). On yes it opens that conversation and walks over to
+/// point at it. It never answers the approval: that stays on the approval
+/// card.
+///
+/// Only for conversations in the Claude app, where there is a row to point
+/// at. A session in a terminal gets no second card: its approval card
+/// already answers the request and jumps to the terminal, and a person who
+/// approves all day would dismiss this question after every one.
 ///
 /// Performance: one look at the waiting approvals a second; nothing else
 /// until one appears.
@@ -37,14 +43,20 @@ final class ApprovalGuide {
         guard let next = approvals.first(where: { !seen.contains($0.id) && $0.sessionId != nil }) else { return }
         seen.insert(next.id)
         guard let session = store.sessionStore.sessions.first(where: { $0.id == next.sessionId }) else { return }
-        // Hermes is answered on its own card, and often runs on another
-        // computer, so there is nowhere to go: no second card for it.
-        guard session.agentSource != .hermes else { return }
+        guard Self.asks(for: session) else { return }
         isGuiding = true
         Task { @MainActor in
             await guide(to: session)
             isGuiding = false
         }
+    }
+
+    /// Whether an approval in this session gets the "Go there?" question:
+    /// only a conversation in the Claude app. Hermes is answered on its own
+    /// card and often runs on another computer, and a terminal session has
+    /// nothing to point at. Pure.
+    static func asks(for session: AgentSession) -> Bool {
+        session.agentSource != .hermes && session.hostSessionId != nil
     }
 
     private func guide(to session: AgentSession) async {

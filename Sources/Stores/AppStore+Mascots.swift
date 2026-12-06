@@ -78,8 +78,9 @@ extension AppStore {
     ///
     /// A person Masko for Mac's last version switched here (it left a
     /// hand-over) did nothing themselves, so nothing is asked of them: no
-    /// tour, the agents they had connected there are connected here, and
-    /// the mascot says one line about the change.
+    /// tour, the agents they had connected there are connected here, the
+    /// sessions open there stay listed, and the mascot says one line about
+    /// the change.
     /// Performance: one settings read when done or when Masko for Mac was
     /// never here; otherwise one library read and one file copy per clip,
     /// off the main thread, once.
@@ -97,8 +98,12 @@ extension AppStore {
             UserDefaults.app.set(true, forKey: Self.maskoForMacCopyDoneKey)
             return
         }
+        var sessionsCarried = 0
         if handover != nil {
             UserDefaults.standard.set(true, forKey: FirstLaunchTour.doneKey)
+            // The sessions open during the switch stay listed.
+            let open = await Task.detached(priority: .utility) { library.readOpenSessions() }.value
+            sessionsCarried = sessionStore.adoptOpenSessions(open)
         }
         let copied = await Task.detached(priority: .utility) {
             library.copyPlayable(found?.mascots ?? [], into: clipDirectory)
@@ -135,6 +140,7 @@ extension AppStore {
             "own_mascot_on_desk": ownOnDesk,
             "switched": handover != nil,
             "agents_reconnected": reconnected,
+            "sessions_carried": sessionsCarried,
         ])
         print("[masko-agent] from Masko for Mac: \(added.count) mascot(s), \(copied.missing) clip(s) missing, \(reconnected) agent(s) reconnected")
     }

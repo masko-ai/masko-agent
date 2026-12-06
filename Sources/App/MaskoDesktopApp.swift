@@ -43,6 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnalyticsService.shared.start()
         CrashDiagnosticsService.shared.startCurrentRun(sessionId: AnalyticsService.shared.sessionId)
 
+        // Before the hooks are refreshed and the transcripts are followed:
+        // both go by the registered Claude accounts.
+        let carriedAccounts = ClaudeAccountRegistry.adoptFromMaskoForMac()
+        if carriedAccounts > 0 {
+            AnalyticsService.shared.track(.claudeAccountsCarried, properties: ["accounts": carriedAccounts])
+        }
+
         // Keep the hooks of connected agents in sync with the current app.
         // A launch never connects an agent: that is the person's click.
         DispatchQueue.global(qos: .utility).async {

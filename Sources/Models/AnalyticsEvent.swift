@@ -53,8 +53,12 @@ enum AnalyticsEvent: String {
     case whatsNewPlayed            = "desktop_whats_new_played"
     /// A person came from Masko for Mac, at first launch: `mascots` copied,
     /// `clips_present`, `clips_missing`, `own_mascot_on_desk`, `switched`
-    /// (its last version handed over), `agents_reconnected`.
+    /// (its last version handed over), `agents_reconnected`,
+    /// `sessions_carried` (open sessions that stayed listed).
     case macLibraryCopied          = "desktop_mac_library_copied"
+    /// The Claude accounts registered in Masko for Mac were taken over,
+    /// once: `accounts` is how many.
+    case claudeAccountsCarried     = "desktop_claude_accounts_carried"
 
     // First-launch tour (FirstLaunchTour)
     /// The tour began; `sound_prompt` says whether the Mac was silent first.

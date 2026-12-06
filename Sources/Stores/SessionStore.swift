@@ -348,6 +348,28 @@ final class SessionStore {
         }
     }
 
+    /// Lists the sessions Masko for Mac had open when it handed this Mac
+    /// over. Without them an open session is unknown here until it does
+    /// something new, so a person with five terminals open saw none, then
+    /// one. They come in idle, as after a restart; the reconciler ends the
+    /// ones whose agent is gone or long silent, by the rules of any other
+    /// session. Returns how many were added.
+    @discardableResult
+    func adoptOpenSessions(_ open: [AgentSession]) -> Int {
+        var known = Set(sessions.map(\.id))
+        var added = 0
+        for var session in open where session.status == .active && known.insert(session.id).inserted {
+            session.phase = .idle
+            session.activeSubagentCount = 0
+            sessions.insert(session, at: 0)
+            added += 1
+        }
+        guard added > 0 else { return 0 }
+        persist()
+        notifyPhasesChanged()
+        return added
+    }
+
     /// Running sessions whose turn ended while Masko could not hear it.
     @discardableResult
     func idleSessions(ids: Set<String>) -> Bool {
