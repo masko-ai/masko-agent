@@ -47,7 +47,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // both go by the registered Claude accounts.
         let carriedAccounts = ClaudeAccountRegistry.adoptFromMaskoForMac()
         if carriedAccounts > 0 {
-            AnalyticsService.shared.track(.claudeAccountsCarried, properties: ["accounts": carriedAccounts])
+            AnalyticsService.shared.track(.claudeAccountsCarried, properties: ["accounts": carriedAccounts, "found": "settings"])
+        }
+        let carriedFolders = ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac {
+            HookInstaller.isRegistered(agent: HookInstaller.claude)
+        }
+        if !carriedFolders.isEmpty {
+            AnalyticsService.shared.track(.claudeAccountsCarried, properties: ["accounts": carriedFolders.count, "found": "leftover_hooks"])
         }
 
         // Keep the hooks of connected agents in sync with the current app.

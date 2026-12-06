@@ -56,8 +56,10 @@ enum AnalyticsEvent: String {
     /// (its last version handed over), `agents_reconnected`,
     /// `sessions_carried` (open sessions that stayed listed).
     case macLibraryCopied          = "desktop_mac_library_copied"
-    /// The Claude accounts registered in Masko for Mac were taken over,
-    /// once: `accounts` is how many.
+    /// Claude accounts of a person who came from Masko for Mac were taken
+    /// over, once per way of finding them: `accounts` is how many, `found`
+    /// is `settings` (registered in Masko for Mac) or `leftover_hooks` (a
+    /// folder that still held its hooks).
     case claudeAccountsCarried     = "desktop_claude_accounts_carried"
 
     // First-launch tour (FirstLaunchTour)

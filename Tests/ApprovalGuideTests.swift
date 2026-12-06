@@ -30,6 +30,17 @@ final class ApprovalGuideTests: XCTestCase {
         XCTAssertTrue(ApprovalGuide.asks(for: session(.claudeCode, inClaudeApp: true)))
     }
 
+    /// It was on for everyone: a second card after every approval.
+    func testItIsOffUntilThePersonTurnsItOn() throws {
+        let suite = "ApprovalGuideTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(ApprovalGuide.isEnabled(in: defaults))
+        defaults.set(true, forKey: ApprovalGuide.defaultsKey)
+        XCTAssertTrue(ApprovalGuide.isEnabled(in: defaults))
+    }
+
     func testHermesIsNeverOffered() {
         XCTAssertFalse(ApprovalGuide.asks(for: session(.hermes, inClaudeApp: true)))
     }

@@ -528,8 +528,16 @@ enum HookInstaller {
     /// for Mac's old `hook-sender.sh` entries belong to Masko for Mac.
     /// An element that is not an object is not ours, so it stays.
     static func removingOwnedHooks(_ entries: [Any], schema: AgentConfig.Schema) -> [Any] {
+        removingHooks(entries, schema: schema, where: isCurrentCommand)
+    }
+
+    /// `entries` without the hooks whose command matches. An entry left
+    /// with no hook goes; an element that is not an object stays.
+    static func removingHooks(
+        _ entries: [Any], schema: AgentConfig.Schema, where matches: (String?) -> Bool
+    ) -> [Any] {
         func owned(_ hook: [String: Any]) -> Bool {
-            isCurrentCommand(hook["command"] as? String)
+            matches(hook["command"] as? String)
         }
         return entries.compactMap { element -> Any? in
             guard let entry = element as? [String: Any] else { return element }
@@ -547,6 +555,56 @@ enum HookInstaller {
                 return preserved
             }
         }
+    }
+
+    // MARK: - Masko for Mac's leftovers
+
+    /// Masko for Mac's hook command, as it wrote it into an agent's settings.
+    static let maskoForMacHookPath = "/.masko-desktop/hooks/hook-sender"
+
+    static func isMaskoForMacCommand(_ command: String?) -> Bool {
+        command?.contains(maskoForMacHookPath) == true
+    }
+
+    /// True when a Claude config folder's settings still hold Masko for
+    /// Mac's hooks.
+    static func holdsMaskoForMacHooks(settingsPath: String) -> Bool {
+        guard let hooks = (try? readExistingSettings(settingsPath: settingsPath))?["hooks"] as? [String: Any] else {
+            return false
+        }
+        return hooks.values.contains { value in
+            guard let entries = value as? [Any] else { return false }
+            return removingHooks(entries, schema: claude.schema, where: isMaskoForMacCommand).count != entries.count
+                || entries.contains { entry in
+                    ((entry as? [String: Any])?["hooks"] as? [[String: Any]])?
+                        .contains { isMaskoForMacCommand($0["command"] as? String) } == true
+                }
+        }
+    }
+
+    /// Removes Masko for Mac's hooks from a Claude config folder's settings
+    /// and leaves every other hook. Only for a folder Masko for Mac no
+    /// longer serves: it handed this Mac over, so each of these hooks calls
+    /// an app that is gone, and a blocking one (a permission request) makes
+    /// the agent wait for it.
+    static func removeMaskoForMacHooks(settingsPath: String) throws {
+        guard var settings = try? readExistingSettings(settingsPath: settingsPath),
+              var hooks = settings["hooks"] as? [String: Any] else { return }
+        for (event, value) in hooks {
+            guard let entries = value as? [Any] else { continue }
+            let kept = removingHooks(entries, schema: claude.schema, where: isMaskoForMacCommand)
+            if kept.isEmpty {
+                hooks.removeValue(forKey: event)
+            } else {
+                hooks[event] = kept
+            }
+        }
+        if hooks.isEmpty {
+            settings.removeValue(forKey: "hooks")
+        } else {
+            settings["hooks"] = hooks
+        }
+        try writeSettings(settings, settingsPath: settingsPath)
     }
 
     // MARK: - Verification

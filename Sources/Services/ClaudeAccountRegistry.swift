@@ -120,6 +120,76 @@ enum ClaudeAccountRegistry {
         return accounts.count
     }
 
+    private static let foldersAdoptedKey = "claude.foldersFromMaskoForMac"
+    /// Brand-book accents for extra accounts, in assignment order.
+    private static let palette = ["asagi", "yamabuki", "shu", "beni"]
+
+    /// Takes over the Claude config folders that still hold Masko for Mac's
+    /// hooks after it handed this Mac over, once. A person with a second
+    /// Claude account often gives it its own folder with a copy of their
+    /// settings: Masko for Mac's hooks were in the copy, so it saw that
+    /// account's sessions without the folder ever being registered. Its
+    /// hand-over cleaned only the folders it knew, so those hooks now call
+    /// an app that is gone and the account's sessions go unseen.
+    ///
+    /// Each such folder becomes an account here (its hooks are installed by
+    /// the launch sync that follows, its transcripts are followed) and
+    /// loses Masko for Mac's hooks. Only folders directly in the home
+    /// folder that have Claude's own layout, and only while Claude Code is
+    /// connected (now, or in Masko for Mac at the hand-over): a folder that
+    /// never had Masko's hooks is never touched.
+    /// Performance: one small file read per launch until this ran; then one
+    /// listing of the home folder, once.
+    @discardableResult
+    static func adoptFoldersStillOnMaskoForMac(
+        library: MaskoForMacLibrary = .onThisMac,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        claudeConnected: () -> Bool
+    ) -> [Account] {
+        guard !userDefaults.bool(forKey: foldersAdoptedKey), let handover = library.readHandover() else { return [] }
+        // Not connected: asked again at a later launch, once it is.
+        guard handover.agents.contains("claude-code") || claudeConnected() else { return [] }
+        userDefaults.set(true, forKey: foldersAdoptedKey)
+
+        let known = Set(allAccounts.map { normalized($0.configDir) })
+        let children = (try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? []
+        var accounts = extraAccounts
+        var adopted: [Account] = []
+        for folder in children.map({ normalized($0.path) }).sorted() where !known.contains(folder) {
+            let settingsPath = folder + "/settings.json"
+            guard looksLikeClaudeConfigDir(URL(fileURLWithPath: folder)),
+                  HookInstaller.holdsMaskoForMacHooks(settingsPath: settingsPath) else { continue }
+            let name = URL(fileURLWithPath: folder).lastPathComponent
+            let account = Account(
+                id: UUID().uuidString,
+                label: String(name.drop { $0 == "." }),
+                configDir: folder,
+                colorName: palette[accounts.count % palette.count]
+            )
+            try? HookInstaller.removeMaskoForMacHooks(settingsPath: settingsPath)
+            accounts.append(account)
+            adopted.append(account)
+        }
+        if !adopted.isEmpty, let data = try? JSONEncoder().encode(accounts) {
+            userDefaults.set(data, forKey: storageKey)
+        }
+        return adopted
+    }
+
+    /// True when `url` has the unmistakable Claude config-folder shape: a
+    /// `projects/` folder whose entries use the `-Users-...` encoded-cwd
+    /// naming (or is empty for a fresh login), plus a Claude identity file.
+    static func looksLikeClaudeConfigDir(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        let projects = url.appendingPathComponent("projects").path
+        guard fm.fileExists(atPath: projects, isDirectory: &isDirectory), isDirectory.boolValue,
+              [".claude.json", "settings.json", ".credentials.json"]
+                  .contains(where: { fm.fileExists(atPath: url.appendingPathComponent($0).path) }),
+              let entries = try? fm.contentsOfDirectory(atPath: projects) else { return false }
+        return entries.isEmpty || entries.contains { $0.hasPrefix("-") }
+    }
+
     /// Brand-book tokens only (see Constants color rule): Daidai plus the
     /// status/accent inks already defined for the palette hues.
     static func color(named name: String) -> Color {

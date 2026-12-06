@@ -1,22 +1,30 @@
 import AppKit
 
 /// When a conversation in the Claude app waits for the person's approval,
-/// the mascot asks whether to go there ("Claude Code needs your OK in
+/// the mascot can ask whether to go there ("Claude Code needs your OK in
 /// ‹title›. Go there?"). On yes it opens that conversation and walks over to
 /// point at it. It never answers the approval: that stays on the approval
 /// card.
 ///
-/// Only for conversations in the Claude app, where there is a row to point
-/// at. A session in a terminal gets no second card: its approval card
-/// already answers the request and jumps to the terminal, and a person who
-/// approves all day would dismiss this question after every one.
+/// Off unless the person turns it on (`approvalGuideEnabled`). It was on
+/// for everyone, and a person who approves all day got a second card to
+/// dismiss after every approval, on top of the approval card, which already
+/// answers the request and jumps to the session.
 ///
-/// Performance: one look at the waiting approvals a second; nothing else
-/// until one appears.
+/// Never for a session in a terminal: there is no row to point at.
+///
+/// Performance: one settings read a second while it is off; while it is on,
+/// one look at the waiting approvals a second and nothing else until one
+/// appears.
 @MainActor
 final class ApprovalGuide {
     static let defaultsKey = "approvalGuideEnabled"
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true }
+    static var isEnabled: Bool { isEnabled(in: .standard) }
+
+    /// Off when the person never chose. Pure.
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: defaultsKey) as? Bool ?? false
+    }
 
     private weak var store: AppStore?
     private let host: MaskoMCPAppHost

@@ -102,6 +102,76 @@ final class ClaudeAccountRegistryTests: XCTestCase {
         XCTAssertEqual(ClaudeAccountRegistry.extraAccounts, [mine])
     }
 
+    // MARK: - Folders that still hold Masko for Mac's hooks
+
+    /// A Claude config folder in `home`, with the given hook commands on
+    /// PermissionRequest (none: no hooks at all).
+    @discardableResult
+    private func makeClaudeFolder(_ name: String, in home: URL, hookCommands: [String]) throws -> URL {
+        let folder = home.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("projects"), withIntermediateDirectories: true)
+        var settings: [String: Any] = ["theme": "dark"]
+        if !hookCommands.isEmpty {
+            settings["hooks"] = ["PermissionRequest": hookCommands.map { ["matcher": "", "hooks": [["type": "command", "command": $0]]] }]
+        }
+        try JSONSerialization.data(withJSONObject: settings).write(to: folder.appendingPathComponent("settings.json"))
+        return folder
+    }
+
+    private func hookCommands(in folder: URL) throws -> [String] {
+        let data = try Data(contentsOf: folder.appendingPathComponent("settings.json"))
+        let settings = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let entries = (settings["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]] ?? []
+        return entries.flatMap { ($0["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String } }
+    }
+
+    private let oldHook = "/Users/me/.masko-desktop/hooks/hook-sender --source claude-code"
+
+    func testAFolderStillOnMaskoForMacHooksBecomesAnAccountAndLosesThem() throws {
+        let home = tempDir.appendingPathComponent("home")
+        let work = try makeClaudeFolder(".claude-work", in: home, hookCommands: [oldHook, "/usr/local/bin/my-own-hook"])
+        let clean = try makeClaudeFolder(".claude-other", in: home, hookCommands: ["/usr/local/bin/my-own-hook"])
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        let library = try maskoForMac(handedOver: true, accounts: [])
+
+        let adopted = ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac(library: library, home: home) { false }
+
+        XCTAssertEqual(adopted.map(\.configDir), [work.path])
+        XCTAssertEqual(adopted.first?.label, "claude-work")
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts.map(\.configDir), [work.path])
+        XCTAssertEqual(try hookCommands(in: work), ["/usr/local/bin/my-own-hook"], "only Masko for Mac's hook goes")
+        XCTAssertEqual(try hookCommands(in: clean), ["/usr/local/bin/my-own-hook"], "a folder without its hooks is not touched")
+        // Once.
+        try makeClaudeFolder(".claude-late", in: home, hookCommands: [oldHook])
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac(library: library, home: home) { true }.count, 0)
+    }
+
+    func testFoldersWaitUntilMaskoForMacHandedOverAndClaudeCodeIsConnected() throws {
+        let home = tempDir.appendingPathComponent("home")
+        let work = try makeClaudeFolder(".claude-work", in: home, hookCommands: [oldHook])
+        let running = try maskoForMac(handedOver: false, accounts: [])
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac(library: running, home: home) { true }.count, 0,
+                       "Masko for Mac still serves these hooks")
+
+        // Handed over with Claude Code disconnected there, and not connected here.
+        try Data(#"{"agents":["codex"]}"#.utf8).write(to: running.supportDirectory.appendingPathComponent("handover.json"))
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac(library: running, home: home) { false }.count, 0)
+        XCTAssertEqual(try hookCommands(in: work), [oldHook])
+
+        // The person connects Claude Code later: taken over at the next launch.
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac(library: running, home: home) { true }.count, 1)
+    }
+
+    func testAnAccountAlreadyRegisteredIsNotAddedTwice() throws {
+        let home = tempDir.appendingPathComponent("home")
+        let work = try makeClaudeFolder(".claude-work", in: home, hookCommands: [oldHook])
+        try saveAccount(configDir: work.path)
+        let library = try maskoForMac(handedOver: true, accounts: [])
+
+        XCTAssertEqual(ClaudeAccountRegistry.adoptFoldersStillOnMaskoForMac(library: library, home: home) { true }.count, 0)
+        XCTAssertEqual(ClaudeAccountRegistry.extraAccounts.count, 1)
+    }
+
     // MARK: - Saved accounts
 
     func testDefaultAccountAlwaysPresent() {
