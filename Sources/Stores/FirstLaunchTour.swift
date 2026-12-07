@@ -18,8 +18,8 @@ import SwiftUI
 /// A pose named `tour:<button>` lights that button of the dial while the
 /// mascot moves to it: `agents`, `connect`, `mascots`, `snooze` or
 /// `settings`; `tour:menu` only opens the dial. `tour:<button>:wait` also opens that button's level and,
-/// once the mascot is there, waits for the person during one pass of its
-/// loop at most (2.5 seconds), so the answer starts as that pass ends.
+/// once the mascot is there, waits for the person while its loop repeats,
+/// for `waitSeconds` at most; the answer starts as the running pass ends.
 /// Each talking clip's `captions` show in the mascot's speech bubble. The
 /// tour ends when a clip lands back on the canvas's first pose; then the
 /// app shows its "your own mascot" card. It plays once per Mac.
@@ -33,7 +33,12 @@ final class FirstLaunchTour {
     /// Where "Make your own mascot" leads: the tutorial from sign-in to the mascot on screen.
     static let ownMascotPage = URL(string: "https://masko.ai/docs/tutorials/masko-agent-mascot")!
     static let githubPage = URL(string: "https://github.com/masko-ai/masko-agent")!
-    static let waitSeconds: TimeInterval = 2.5
+    /// How long the mascot waits on a `:wait` pose for the person to choose.
+    /// It was 2.5 seconds, one pass of the loop: the mascot asked "Which
+    /// one do you use?" and said "No rush" before anyone could read the
+    /// choices. Nobody who reached that step on the first week's versions
+    /// answered in time. Closing the dial still ends the wait at once.
+    static let waitSeconds: TimeInterval = 20
 
     /// After the person chose in the Connect level: whether the tour still
     /// waits for the result. Connecting Claude Code runs its command line

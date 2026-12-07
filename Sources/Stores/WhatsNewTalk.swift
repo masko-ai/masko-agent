@@ -141,9 +141,13 @@ final class WhatsNewTalk {
 }
 
 extension AppStore {
-    /// The mascot on the desk has a talk about the latest update.
+    /// The mascot on the desk has a talk about the latest update. Not
+    /// during the first-launch tour: the talk cannot start then, and a
+    /// pulsing megaphone drew new people away from the tour to a button
+    /// that did nothing.
     var canPlayWhatsNew: Bool {
-        guard let config = overlayManager?.currentConfig, overlayManager?.isOverlayActive == true else { return false }
+        guard firstLaunchTour == nil,
+              let config = overlayManager?.currentConfig, overlayManager?.isOverlayActive == true else { return false }
         return WhatsNewTalk.canPlay(config)
     }
 
