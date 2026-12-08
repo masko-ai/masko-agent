@@ -119,13 +119,34 @@ struct AppUpdaterTests {
 
         updater.updateNeedsPerson(version: "0.40.0", reason: "information_only")
         updater.updateNeedsPerson(version: "0.40.0", reason: "information_only")
-        updater.updateNeedsPerson(version: "0.40.1", reason: "downloaded")
+        updater.updateNeedsPerson(version: "0.40.1", reason: "not_downloaded")
 
         #expect(recorder.errors.map(\.1) == ["app_update_needs_person", "app_update_needs_person"])
         #expect(recorder.errors.map { $0.2["to_version"] as? String } == ["0.40.0", "0.40.1"])
         #expect(recorder.errors.first?.2["reason"] as? String == "information_only")
         #expect(driver.foregroundChecks == 0, "no Sparkle window")
         #expect(!updater.hasUpdate, "nothing to install, so the menu bar keeps Check for updates")
+    }
+
+    @Test("an update downloaded on an earlier run lights the menu bar, and its click opens Sparkle on it")
+    func downloadedEarlierShowsInMenuBar() {
+        let driver = FakeDriver()
+        let recorder = Recorder()
+        let updater = makeUpdater(driver: driver, recorder: recorder)
+
+        updater.updateNeedsPerson(version: "0.40.1", reason: "downloaded")
+        updater.updateNeedsPerson(version: "0.40.1", reason: "downloaded")
+
+        #expect(recorder.errors.count == 1, "reported once")
+        #expect(updater.hasUpdate, "the dot, not a silent wait forever")
+        #expect(updater.availableVersion == "0.40.1")
+        #expect(driver.foregroundChecks == 0, "no window until the person clicks")
+
+        updater.installUpdate(surface: "menu_bar")
+        #expect(driver.foregroundChecks == 1, "Sparkle's window on the ready update")
+
+        updater.updateGone()
+        #expect(!updater.hasUpdate)
     }
 
     @Test("the reported reason names what Sparkle could not do")

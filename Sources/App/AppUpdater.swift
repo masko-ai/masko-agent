@@ -73,7 +73,10 @@ struct AppUpdateNeedsPersonError: LocalizedError {
 /// (`standardUserDriverShouldHandleShowingScheduledUpdate` returns false).
 /// An update Sparkle cannot install by itself (an information-only one, or
 /// one that needs an administrator's password) is reported as an
-/// operational error (`updateNeedsPerson`), never shown. Only the menu bar's
+/// operational error (`updateNeedsPerson`), never shown in a window. One
+/// Sparkle downloaded on an earlier run and resumes through its window also
+/// lights the menu bar dot and "Update to X", whose click opens that window
+/// on it, so a Masko that never quits is not stuck on it. Only the menu bar's
 /// Check for updates opens Sparkle's window; while a ready update waits that
 /// row reads "Update to X" and installs it now. The menu bar icon shows a
 /// dot meanwhile.
@@ -330,6 +333,14 @@ final class AppUpdater: NSObject {
     /// per version and run; the menu bar's Check for updates still reaches
     /// it.
     func updateNeedsPerson(version: String, reason: String) {
+        // Downloaded (or half installed) on an earlier run: Sparkle resumes
+        // it through its window, never through `willInstallUpdateOnQuit`, so
+        // it would wait silently forever on a Masko that never quits. The
+        // menu bar shows the dot and "Update to X", whose click opens
+        // Sparkle's window on the ready update (Install and Relaunch).
+        if Self.waitsOnlyForInstall(reason: reason), readyUpdate == nil {
+            availableVersion = version
+        }
         guard reportedNeedsPerson.insert(version).inserted else { return }
         reportError(
             AppUpdateNeedsPersonError(version: version, reason: reason),
@@ -439,6 +450,11 @@ extension AppUpdater: SPUStandardUserDriverDelegate {
                 stage: state.stage
             )
         )
+    }
+
+    /// The update is on the Mac and only needs the person's Install click.
+    static func waitsOnlyForInstall(reason: String) -> Bool {
+        reason == "downloaded" || reason == "installing"
     }
 
     static func needsPersonReason(informationOnly: Bool, stage: SPUUserUpdateStage) -> String {
