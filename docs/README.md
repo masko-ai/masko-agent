@@ -44,12 +44,8 @@ Use this split:
 
 ## Cleanup rules
 
-- Prefer updating `../../masko-core/documentation/desktop/apps.md` over adding another
-  app-platform proposal.
-- Keep new implementation proposals under
-  `../../masko-core/documentation/proposals/`. Existing files there are
-  historical proposal material and must stay marked as proposals, not
-  current runtime contracts.
+- Update `../../masko-core/documentation/desktop/apps.md` when system apps change.
+- Plans and drafts stay out of both repositories.
 - Delete obsolete planning notes instead of keeping long inactive material.
 - For integration docs, verify `HookInstaller`, connector source files, and
   focused tests before changing status.
